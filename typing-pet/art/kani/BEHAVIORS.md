@@ -66,25 +66,34 @@
 - 그리는 법: `art/_props/prompts/105_prop_bookbox.txt`. 낮은 나무 상자에 색색의 책이 꽂혀 있음, 글자 없음.
 - 반응: 누르면 `kani_thanks`.
 
-## 지금 상태 (2026-11-18 끝남)
+## 지금 상태 (2026-11-26 얼굴 다시 그림)
 
 모든 그림이 생성본이다. 설치본은 `characters/kani`.
 
 | 항목 | 쓰는 그림 | 메모 |
 |---|---|---|
-| base, 앞발/마우스, base_clean | base_2 (base_final), left_down_1, right_down_1, mouse_short_1, mouse_click_short_1, base_clean_1 | |
+| base, 앞발/마우스, base_clean | base_thin_3 (base_final), left_down_1, right_down_1, mouse_short_1, mouse_click_short_1, base_clean_1 | |
 | 머리 | head/excited = head_excited_1 (pv2@0:53), head/joy = head_joy_1 (c2@0:01) | |
 | idle `kani_read` | scene_read_a_1 -> scene_read_b_1, 2단계 교대 + 숨쉬기 | |
-| milestone `kani_joy` | head/joy + hop + fx/kani_sparkle (behavior_sparkle_1, anchor [195, 228]) | |
-| gesture `kani_phew` | fx/kani_sweat (behavior_sweat_1, anchor [816, 216]) + squash | |
-| ambient `kani_bookmark` | fx/kani_bookmark (behavior_bookmark_1, anchor [156, 258]) + sway | |
+| milestone `kani_joy` | head/joy + hop + fx/kani_sparkle (behavior_sparkle_1, anchor [185, 250]) | |
+| gesture `kani_phew` | fx/kani_sweat (behavior_sweat_1, anchor [808, 200]) + squash | |
+| ambient `kani_bookmark` | fx/kani_bookmark (behavior_bookmark_1, anchor [162, 252]) + sway | |
 | 소품 | bookbox = prop_bookbox_1 | |
 
 - **결심한 얼굴(head/overheat)은 뺐다.** 후보 4장(프롬프트를 고쳐 한 번 더 생성) 모두 눈이 반쯤 감겨 능글맞게 나와 pv2@0:55 와 달랐다.
   `kani_resolve` 는 head/normal 로 몸 tremble + 머리 nod 만 한다. 다시 그리려면 `prompts/23_overheat.txt`, 후보는 `raw/head_overheat_1/2.png`.
 - 머리 마스크는 `art/scripts/silhouette_head.py --name kani` 로 실루엣까지 넓혔다. `build.sh --remask` 를 하면 다시 돌려야 한다.
 - 움직임 폭은 motion_qa T3(12px) 에 맞춰 hop 2.0pt 이하, 흥분 단계 진입 hop 은 1.6pt. `pop_scale` 은 기본값.
-- 2026-11-18 `--check` PASS, motion_qa PASS.
+- 2026-11-26 얼굴이 원작과 달라 다시 그렸다 (눈이 작고, 볼터치가 눈에서 떨어져 아래에 있고, 벌린 입이 분홍 세모였음).
+  `prompts/_character.txt` 의 얼굴 비율을 `ref/real/pv2_0050_face_crop.png`, `c2_0049_seated.png` 기준으로 고치고, `prompts/01_base_face.txt` 로 예전 base 의 얼굴만 다시 그린 뒤
+  (후보 base_face_1~3 중 2번) 나머지 그림을 전부 새 base 에서 다시 생성했다. 벌린 입은 짙은 갈색 속 + 흰 톱니 이빨 (pv2@0:53, c2@0:01). 예전 그림은 `raw/_v1/`, `raw/base_final_v1.png`.
+- 2026-11-26 외곽선이 다른 캐릭터보다 굵어서 (base 레이어 선 굵기 중앙값 18px, 다른 캐릭터 8~11px) 선만 얇게 다시 그렸다.
+  `prompts/_character.txt` 의 Outline 을 "thin-to-medium even line (NOT thick)" 으로 고치고, `prompts/02_base_thin.txt` 로 base 의 선 굵기만 다시 그린 뒤
+  (후보 base_thin_1~3 중 3번, 선 굵기 참고로 시사 base 를 마지막 ref 로 첨부) 나머지 그림을 전부 새 base 에서 다시 생성했다. 굵은 선 그림은 `raw/_v2/`, `raw/base_final_v2.png`.
+  생성본은 반대로 책상 선까지 다른 캐릭터보다 얇게 나와서 (6px), 고른 그림 13장에 `art/scripts/thicken_lines.py --r 2` 를 돌려 선만 굵혔다 (레이어 기준 10px, 다른 캐릭터 8~11px). 굵히기 전 생성본은 `raw/_thin/`.
+  그림을 다시 생성하면 같은 후처리를 다시 돌려야 한다: `art/.venv/bin/python art/scripts/thicken_lines.py --r 2 -o art/kani/raw art/kani/raw/_thin/<고른 그림>.png`.
+  마스크는 `build.sh --remask` 뒤 silhouette_head.py 를 다시 돌렸고, fx anchor 는 새 경계 상자 가운데로 옮겼다 (sparkle [185, 250], sweat [808, 200], bookmark [162, 252]).
+- 2026-11-26 `--check` PASS, motion_qa PASS (선을 얇게 한 뒤 다시 확인).
 
 ## 확인
 

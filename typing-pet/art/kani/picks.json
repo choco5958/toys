@@ -75,8 +75,8 @@
           "layer": "fx/kani_sparkle",
           "kind": "pulse",
           "anchor": [
-            195,
-            228
+            185,
+            250
           ],
           "period_ms": 800,
           "scale": [
@@ -103,8 +103,8 @@
           "layer": "fx/kani_sweat",
           "kind": "fall",
           "anchor": [
-            816,
-            216
+            808,
+            200
           ],
           "period_ms": 900,
           "rise_pt": 14
@@ -181,8 +181,8 @@
           "layer": "fx/kani_bookmark",
           "kind": "float",
           "anchor": [
-            156,
-            258
+            162,
+            252
           ],
           "period_ms": 1600,
           "rise_pt": 10
