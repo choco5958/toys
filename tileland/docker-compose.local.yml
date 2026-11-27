@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16.8
+    container_name: tileland-postgres
+    ports:
+      - '5442:5432'
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_SCHEMA: public
+      POSTGRES_DB: tileland
+      POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256 --auth-local=scram-sha-256'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d tileland']
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - tileland_postgres_data:/var/lib/postgresql/data
+
+volumes:
+  tileland_postgres_data:

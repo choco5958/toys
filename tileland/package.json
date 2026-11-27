@@ -1,0 +1,48 @@
+{
+  "name": "tileland",
+  "private": true,
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint -- --fix",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\"",
+    "check-types": "turbo run check-types",
+    "clean": "find . -name \"node_modules\" -type d -prune -exec rm -rf {} + && find . -name \"dist\" -type d -prune -exec rm -rf {} + && find . -name \"tsconfig.tsbuildinfo\" -type f -exec rm -f {} +",
+    "setup:local": "[ -f .env ] || cp .env.example .env; docker compose -f docker-compose.local.yml up -d --wait && pnpm --filter @repo/server-shared db:push",
+    "server-shared": "pnpm --filter @repo/server-shared",
+    "eslint-config": "pnpm --filter @repo/eslint-config",
+    "typescript-config": "pnpm --filter @repo/typescript-config",
+    "ui": "pnpm --filter @repo/ui",
+    "consts": "pnpm --filter @repo/consts",
+    "exception": "pnpm --filter @repo/exception",
+    "types": "pnpm --filter @repo/types",
+    "utils": "pnpm --filter @repo/utils",
+    "api": "pnpm --filter @repo/api",
+    "web": "pnpm --filter @repo/web",
+    "game-core": "pnpm --filter @repo/game-core",
+    "protocol": "pnpm --filter @repo/protocol"
+  },
+  "devDependencies": {
+    "@types/prompts": "^2.4.9",
+    "ora": "^9.0.0",
+    "picocolors": "^1.1.1",
+    "prettier": "^3.6.2",
+    "prompts": "^2.4.2",
+    "tsx": "^4.21.0",
+    "turbo": "^2.5.6",
+    "typescript": "5.9.2"
+  },
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma",
+      "argon2",
+      "esbuild"
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "@repo/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host --port 3300 --strictPort",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "lint": "eslint . --fix",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@repo/consts": "workspace:*",
+    "@repo/exception": "workspace:*",
+    "@repo/game-core": "workspace:*",
+    "@repo/protocol": "workspace:*",
+    "@repo/types": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@tanstack/react-query": "^5",
+    "class-variance-authority": "^0.7.1",
+    "howler": "^2.2.4",
+    "lucide-react": "^0.462.0",
+    "pixi.js": "^8.6.6",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@tailwindcss/postcss": "^4",
+    "@types/howler": "^2.2.12",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.18.0",
+    "react-grab": "^0.2.0",
+    "tailwindcss": "^4",
+    "typescript": "5.9.2",
+    "vite": "^6.0.7"
+  }
+}

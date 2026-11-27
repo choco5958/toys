@@ -1,0 +1,164 @@
+@import 'tailwindcss' source(none);
+@source '../**/*.{ts,tsx}';
+
+@theme static {
+  --color-panel: #286a80e6;
+  --color-panel-raised: #315e74;
+  --color-border: #b7d7e5;
+  --color-border-dim: #7fa9bb;
+  --color-primary: #00c900;
+  --color-primary-shade: #008a00;
+  --color-secondary: #92e3f9;
+  --color-secondary-shade: #315367;
+  --color-text: #ffffff;
+  --color-text-dim: #b8d7df;
+  --color-accent: #b5ee00;
+  --color-danger: #ff5d62;
+  --color-danger-shade: #b8323a;
+  --color-gem: #ff4d6d;
+  --color-scrim: #001d27aa;
+
+  --font-ui: CenturyGothic, Pretendard, sans-serif;
+  --font-pixel: Galmuri11, monospace;
+
+  --text-title: 32px;
+  --text-title--font-weight: 800;
+  --text-title--line-height: 1.2;
+  --text-button-large: 28px;
+  --text-button-large--font-weight: 800;
+  --text-button-large--line-height: 1.1;
+  --text-button: 20px;
+  --text-button--font-weight: 700;
+  --text-button--line-height: 1.2;
+  --text-body: 16px;
+  --text-body--font-weight: 500;
+  --text-body--line-height: 1.45;
+  --text-small: 13px;
+  --text-small--font-weight: 500;
+  --text-small--line-height: 1.4;
+
+  --radius: 3px;
+  --border-panel: 3px solid;
+  --border-slot: 2px solid;
+  --shadow-button: 0 4px 0 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --slot-size: clamp(32px, 6.8vw, 108px);
+  --motion: 120ms ease-out;
+
+  --z-canvas: 0;
+  --z-nametag: 10;
+  --z-hud: 20;
+  --z-inventory: 30;
+  --z-scrim: 40;
+  --z-window: 50;
+  --z-debug: 60;
+
+  --animate-window-in: window-in 120ms ease-out;
+  --animate-toast-in: window-in 120ms ease-out;
+
+  @keyframes window-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/Pretendard-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-weight: 500;
+  font-display: block;
+  src: url('/fonts/Pretendard-Medium.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-weight: 700;
+  font-display: block;
+  src: url('/fonts/Pretendard-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Pretendard;
+  font-weight: 800;
+  font-display: block;
+  src: url('/fonts/Pretendard-ExtraBold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Galmuri11;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/Galmuri11.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Galmuri11;
+  font-weight: 700;
+  font-display: block;
+  src: url('/fonts/Galmuri11-Bold.woff2') format('woff2');
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: var(--font-ui);
+    color: var(--color-text);
+    background: #0d0a1a;
+    user-select: none;
+  }
+
+  input {
+    user-select: text;
+  }
+}
+
+@utility text-outline {
+  text-shadow:
+    1px 0 0 #000,
+    -1px 0 0 #000,
+    0 1px 0 #000,
+    0 -1px 0 #000,
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000;
+}
+
+@utility text-drop {
+  text-shadow: 0 1px 0 var(--color-scrim);
+}
+
+@utility pixelated {
+  image-rendering: pixelated;
+}
+
+@font-face {
+  font-family: CenturyGothic;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('/fonts/Century-Gothic-Bold.ttf') format('truetype');
+}
