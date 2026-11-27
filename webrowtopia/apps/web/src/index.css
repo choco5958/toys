@@ -1,0 +1,19 @@
+@import '@repo/ui/globals.css';
+@source './**/*.{ts,tsx}';
+
+@keyframes parallax-scroll {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: calc(-100vh * 1024 / 720);
+  }
+}
+
+.parallax-layer {
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+  animation-name: parallax-scroll;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}

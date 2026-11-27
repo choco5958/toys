@@ -1,0 +1,15 @@
+export const WORLD_WIDTH = 100;
+export const WORLD_HEIGHT = 60;
+export const WORLD_SKY_LAST_ROW = 35;
+export const WORLD_SPAWN_ROW = 36;
+export const WORLD_DIRT_FIRST_ROW = 37;
+export const WORLD_DIRT_LAST_ROW = 53;
+export const WORLD_LAVA_FIRST_ROW = 50;
+export const WORLD_BEDROCK_FIRST_ROW = 54;
+export const WORLD_ROCK_CHANCE = 0.08;
+export const WORLD_LAVA_CHANCE = 0.18;
+export const WORLD_NAME_MAX_LENGTH = 24;
+export const WORLD_NAME_PATTERN = /^[A-Z0-9]{1,24}$/;
+export const RECOMMENDED_WORLDS = ['START'] as const;
+export const RECENT_WORLDS_MAX = 8;
+export const WORLD_AUTOSAVE_MILLISECONDS = 30000;

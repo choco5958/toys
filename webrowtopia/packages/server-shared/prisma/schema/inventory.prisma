@@ -1,0 +1,8 @@
+model Inventory {
+  userId String
+  itemId Int
+  count  Int
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, itemId])
+}

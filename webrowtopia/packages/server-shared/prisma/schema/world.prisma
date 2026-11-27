@@ -1,0 +1,12 @@
+model World {
+  name      String   @id
+  seed      Int
+  width     Int
+  height    Int
+  tiles     Bytes
+  trees     Json
+  drops     Json     @default("[]")
+  owner     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

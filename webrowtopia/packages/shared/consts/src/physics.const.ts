@@ -1,0 +1,15 @@
+export const TILE = 32;
+export const GRAVITY = 1000;
+export const MAX_SPEED_X = 250;
+export const ACCEL_X = 1200;
+export const DECEL_X = 1200;
+export const JUMP_VELOCITY = -450;
+export const JUMP_CUT_GRAVITY = 5000;
+export const MAX_FALL_SPEED = 400;
+export const PLAYER_WIDTH = 20;
+export const PLAYER_HEIGHT = 30;
+export const TICK_RATE = 60;
+export const TICK_SECONDS = 1 / TICK_RATE;
+export const TICK_MILLISECONDS = 1000 / TICK_RATE;
+export const REACH_TILES = 2;
+export const DROP_SIZE = 16;
