@@ -26,8 +26,19 @@ class WDA:
         self.sid = None
         self._size = None
         self.guard = None  # 대상 앱 번들 ID (guard_app 으로 정한다)
+        self._front_ok = 0.0
+        self.timing = {}  # 요청 종류별 (횟수, 걸린 시간 합). TRIAL_TIMING=1 이면 apply.py 가 상품마다 찍는다
 
     def _req(self, method: str, path: str, body=None, timeout: float | None = None):
+        t0 = time.time()
+        try:
+            return self._req_raw(method, path, body, timeout)
+        finally:
+            key = path.split("?")[0].rsplit("/", 1)[-1]
+            n, total = self.timing.get(key, (0, 0.0))
+            self.timing[key] = (n + 1, total + time.time() - t0)
+
+    def _req_raw(self, method: str, path: str, body=None, timeout: float | None = None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"})
@@ -93,11 +104,13 @@ class WDA:
     def terminate(self, bundle_id: str):
         self._s("POST", "/wda/apps/terminate", {"bundleId": bundle_id})
 
-    def source(self) -> str:
+    def source(self, fast: bool = False) -> str:
+        # fast: visible, accessible 계산을 뺀다. 이 둘이 읽는 시간의 대부분이다 (목록 화면 3초 > 0.35초)
         """화면 소스 XML. guard 가 있으면 세션을 거쳐 대상 앱의 화면을 읽는다 (guard_app 참고)."""
+        q = "/source?format=xml" + ("&excluded_attributes=visible,accessible" if fast else "")
         if self.guard:
-            return self._s("GET", "/source?format=xml", timeout=120)
-        return self._req("GET", "/source?format=xml", timeout=120)
+            return self._s("GET", q, timeout=120)
+        return self._req("GET", q, timeout=120)
 
     def guard_app(self, bundle_id: str):
         """대상 앱을 정한다. 그 뒤로는 누르기 전마다 앞에 있는 앱이 이 앱인지 확인한다.
@@ -110,14 +123,15 @@ class WDA:
 
     def check_front(self):
         """다른 앱 화면을 누르지 않게 막는다.
-        알림 배너가 떠 있는 몇 초 동안은 앞 앱이 홈 화면으로 잡히므로 10초까지는 기다려 본다."""
-        if not self.guard:
+        알림 배너나 전화 알림이 떠 있는 동안은 앞 앱이 홈 화면으로 잡히므로 30초까지는 기다려 본다."""
+        if not self.guard or time.time() - self._front_ok < 0.8:  # 방금 확인했으면 다시 묻지 않는다 (한 번에 0.12초)
             return
         front = ""
-        end = time.time() + 10
+        end = time.time() + 30
         while True:
             front = self.active_bundle()
             if front == self.guard:
+                self._front_ok = time.time()
                 return
             if time.time() >= end:
                 break
@@ -126,7 +140,14 @@ class WDA:
 
     def tap(self, x: float, y: float):
         self.check_front()
-        self._s("POST", "/wda/tap", {"x": x, "y": y})
+        steps = [  # /wda/tap 보다 0.25초쯤 빠르다
+            {"type": "pointerMove", "duration": 0, "x": x, "y": y},
+            {"type": "pointerDown", "button": 0},
+            {"type": "pause", "duration": 40},
+            {"type": "pointerUp", "button": 0},
+        ]
+        self._s("POST", "/actions", {"actions": [
+            {"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"}, "actions": steps}]})
 
     def swipe(self, x1: float, y1: float, x2: float, y2: float, duration: float = 0.4, hold: float = 0.15):
         """손가락을 대고 duration 초 동안 끌고, hold 초 멈췄다가 뗀다. 멈췄다 떼면 관성 없이 끈 만큼만 움직인다.

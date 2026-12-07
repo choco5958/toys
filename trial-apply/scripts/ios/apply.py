@@ -5,11 +5,13 @@
 
 사용: apply.py [--limit N] [--only 상품명일부] [--passes N] [--deep]
 """
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import trial_ios
 from trial_ios import (  # noqa: E402
     LOCAL, MORE, RESULTS, WrongApp, WrongScreen, bring, cards, choose_option, d, detail_state, detail_title,
     ensure_list, find, load_json, nodes, open_trial_tab, save_json, start_apply, submit, to_submit_page,
@@ -24,6 +26,10 @@ passes = int(sys.argv[sys.argv.index("--passes") + 1]) if "--passes" in sys.argv
 deep = "--deep" in sys.argv  # 패스마다 더보기를 끝까지 눌러 풀 전체를 훑는다
 only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
 FINAL = ("신청 완료", "이미 신청됨", "맞는 사이즈 없음", "제외", "질문", "신청 불가")
+
+
+class SessionExpired(WrongScreen):
+    pass
 
 
 def plan_for(name):
@@ -47,23 +53,63 @@ def done(n):
     return str(results.get(n, {}).get("status", "")).startswith(FINAL)
 
 
+TIMING = os.environ.get("TRIAL_TIMING") == "1"
+_marks = []
+
+
+def mark(tag):
+    _marks.append((tag, time.time()))
+
+
+def timing_report():
+    if not TIMING or len(_marks) < 2:
+        _marks.clear()
+        d.timing.clear()
+        return
+    steps = " ".join(f"{b[0]}={b[1] - a[1]:.1f}" for a, b in zip(_marks, _marks[1:]))
+    calls = " ".join(f"{k}:{n}x{t:.1f}s" for k, (n, t) in sorted(d.timing.items(), key=lambda x: -x[1][1])[:6])
+    log(f"   시간 {_marks[-1][1] - _marks[0][1]:.1f}s | {steps} | {calls}")
+    _marks.clear()
+    d.timing.clear()
+
+
 def process(name, p):
     """상세가 열린 상태에서 신청 완료까지 간다. 끝나면 목록으로 돌아온다."""
+    try:
+        return _process(name, p)
+    finally:
+        mark("목록복귀")
+
+
+def _process(name, p):
     state, ns = detail_state()
+    mark("상세")
     title = detail_title(ns)
     if title and title.strip() != name.strip():
         log("상세 상품명 불일치:", title[:40])
     if state == "applied":
         record(name, "이미 신청됨")
         return ensure_list()
+    if state == "timeout":  # 상세가 안 열렸다. 세션 만료 팝업이면 다시 들어가서 재시도하고, 아니어도 확정 기록은 하지 않는다
+        ns = trial_ios.nodes()
+        if trial_ios.session_expired(ns):  # 닫기를 누르면 선물하기가 종료된다. 패스를 다시 시작해 새로 들어간다
+            b = trial_ios.session_close(ns)
+            if b is not None:
+                trial_ios.tap(b)
+                time.sleep(3)
+            raise SessionExpired("선물하기 세션 만료, 다시 들어간다")
+        record(name, "확인 필요", detail="상세 화면이 안 열림")
+        return ensure_list()
     if state != "open":
         record(name, "신청 불가", button=state)
         return ensure_list()
 
     stage = start_apply(ns)
+    mark("동의")
     picked = []
     if stage == "option":
         picked = choose_option(p)
+        mark("옵션")
         if isinstance(picked, str):
             status = "맞는 사이즈 없음" if picked.startswith("맞는 사이즈") else "확인 필요"
             record(name, status, detail=picked)
@@ -72,9 +118,11 @@ def process(name, p):
         detail = "신청 버튼을 눌러도 다음 화면이 안 뜸" if stage == "timeout" else "신청 페이지 안 열림"
         record(name, "확인 필요", detail=detail, option=picked)
         return ensure_list()
+    mark("신청페이지")
     if not submit():
         record(name, "확인 필요", detail="완료 팝업 없음", option=picked)
         return ensure_list()
+    mark("완료")
     record(name, "신청 완료", option=picked)
     return ensure_list()
 
@@ -103,17 +151,28 @@ def one_pass():
         todo = [n for n, _ in vis
                 if plan_for(n)["mode"] in ("apply", "size") and not done(n) and n not in tried and (only is None or only in n)]
         if todo:
-            n = todo[0]
+            timing_report()
+            mark("시작")
+            pos = dict(vis)
+            top, bottom = trial_ios.list_window(ns)
+            n = min(todo, key=lambda x: abs((pos[x][1] + pos[x][3]) / 2 - (top + bottom) / 2))  # 지금 화면에서 가까운 상품부터
             tried.add(n)
             pt = bring(lambda ns, n=n: dict(cards(ns)).get(n))
             ns = None
             if pt is None:  # 그사이 목록이 바뀌었다
                 continue
+            mark("카드찾기")
             log("처리:", n[:50], plan_for(n))
             d.tap(*pt)
+            _, after = trial_ios.wait_for(lambda ns: not trial_ios.on_list(ns), timeout=2.0)
+            if trial_ios.on_list(after):  # 탭이 먹지 않았다. 한 번 더 찾아가 누른다
+                pt = bring(lambda ns, n=n: dict(cards(ns)).get(n))
+                if pt is None:
+                    continue
+                d.tap(*pt)
             try:
                 process(n, plan_for(n))
-            except WrongApp:
+            except (WrongApp, SessionExpired):
                 raise
             except Exception as e:  # noqa: BLE001
                 log("오류:", repr(e)[:200])

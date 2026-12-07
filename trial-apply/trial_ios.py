@@ -63,6 +63,8 @@ def app_bundle() -> str:
 
 d = WDA(setting("WDA_URL", 'export WDA_URL="$(scripts/ios/connect.sh)" 로 넘겨 주세요'))
 W, H = d.size()
+FAST = os.environ.get("TRIAL_FAST", "1") != "0"  # 0 이면 WDA 가 계산한 visible 을 그대로 쓴다 (느리다)
+VISCHECK = os.environ.get("TRIAL_VISCHECK") == "1"
 DUMP_DIR = os.environ.get("TRIAL_DUMP_DIR")  # 넣으면 읽은 화면을 전부 XML 로 남긴다 (디버그)
 _dumps = 0
 
@@ -71,16 +73,79 @@ def nodes():
     """현재 화면 노드 목록: (label, bounds(l,t,r,b), attrs). 화면 밖 노드도 들어 있다 (attrs["visible"]).
     웹 콘텐츠 좌표가 밀려 있으면 바로잡아서 돌려준다 (web_shift 참고)."""
     global _dumps
-    xml = d.source()
+    xml = d.source(fast=FAST)
     if DUMP_DIR:
         _dumps += 1
         Path(DUMP_DIR).mkdir(parents=True, exist_ok=True)
         (Path(DUMP_DIR) / f"{_dumps:04d}.xml").write_text(xml)
     ns = parse_source(xml)
+    if _video_depth == 0 and close_video(ns):
+        return nodes()
     s = web_shift(ns)
     if s:
         ns = [(lbl, (b[0], b[1] - s, b[2], b[3] - s), a) if a.get("web") else (lbl, b, a) for lbl, b, a in ns]
+    if FAST:
+        if not any(a.get("web") for _, _, a in ns):  # 앱 자체 화면은 드물고 작다. WDA 가 계산한 visible 로 다시 읽는다
+            return parse_source(d.source())
+        for b, a, v in geo_visible(ns):
+            a["visible"] = "true" if v else "false"
+        if VISCHECK:  # 디버그: WDA 가 계산한 visible 과 다른 버튼, 링크를 적는다
+            full = {(l, a.get("type"), a.get("x"), a.get("y")): a.get("visible") for l, _, a in parse_source(d.source())}
+            for l, b, a in ns:
+                w = full.get((l, a.get("type"), a.get("x"), a.get("y")))
+                if l and kind(a) in ("Button", "Link", "Switch") and w is not None and w != a["visible"]:
+                    print("   visible 불일치:", l[:24], kind(a), list(b), "WDA", w, flush=True)
     return ns
+
+
+_video_depth = 0
+
+
+def close_video(ns) -> bool:
+    """상세의 동영상이 전체 화면 재생기로 떠서 화면을 덮고 있으면 닫는다. 닫았으면 True.
+    재생기가 떠 있는 동안은 웹 화면이 덤프에는 그대로 나오지만 탭은 전부 재생기가 받는다.
+    재생기는 웹뷰 밖의 '미디어' 노드로 알아본다. 조작부는 몇 초 뒤 숨으므로 화면을 한 번 눌러 띄운 뒤 닫기를 누른다."""
+    global _video_depth
+    if not any(lbl == "미디어" and not a.get("web") for lbl, _, a in ns):
+        return False
+    _video_depth += 1
+    try:
+        for _ in range(4):
+            d.check_front()
+            raw = parse_source(d.source(fast=True))  # 재생기가 떠 있을 때 visible 계산은 십몇 초씩 걸린다
+            if not any(lbl == "미디어" and not a.get("web") for lbl, _, a in raw):
+                print(time.strftime("%H:%M:%S"), "   동영상 재생기를 닫음", flush=True)
+                return True
+            mini = next((b for lbl, b, a in raw if lbl == "비디오 최소화" and kind(a) == "Button" and not a.get("web")), None)
+            close = None if mini is None else next(
+                (b for lbl, b, a in raw if lbl == "닫기" and kind(a) == "Button" and not a.get("web")
+                 and b[2] <= mini[0] and abs(b[1] - mini[1]) < 12), None)
+            if close is None:
+                print(time.strftime("%H:%M:%S"), "   재생기 조작부:", [lbl for lbl, _, a in raw if not a.get("web") and kind(a) == "Button"][:12], flush=True)
+                d.tap(W / 2, H * 0.3)  # 조작부 띄우기
+                time.sleep(0.7)
+                continue
+            d.tap((close[0] + close[2]) / 2, (close[1] + close[3]) / 2)
+            time.sleep(1.0)
+        return True
+    finally:
+        _video_depth -= 1
+
+
+def geo_visible(ns):
+    """visible 속성 없이 읽은 웹 화면에서 보이는 노드를 위치로 가린다: [(bounds, attrs, 보임)].
+    크기가 있고 가운데가 화면 안이면 보이는 것으로 본다. 화면 위쪽에 걸려 잘린 노드(접힌 헤더)와,
+    고정된 헤더나 탭 줄 밑으로 말려 올라간 웹 노드는 뺀다."""
+    bands = [b for lbl, b, a in ns if a.get("web") and kind(a) == "Link" and lbl in (BACK, TAB)]
+    limit = max((b[3] for b in bands), default=0)
+    out = []
+    for _, b, a in ns:
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        v = b[2] > b[0] and b[3] > b[1] and 0 <= cx <= W and 0 <= cy <= H and (b[1] >= 0 or b[3] - b[1] > H / 2)
+        if v and a.get("web") and cy < limit and b[3] - b[1] > 60:  # 헤더와 탭 줄의 버튼(높이 44)은 그대로 둔다
+            v = False
+        out.append((b, a, v))
+    return out
 
 
 def web_shift(ns) -> int:
@@ -123,7 +188,7 @@ def tap(b):
     d.tap((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
 
 
-def wait_for(fn, timeout: float = 6, interval: float = 0.3):
+def wait_for(fn, timeout: float = 6, interval: float = 0.15):
     """fn(ns) 가 참을 돌려줄 때까지 화면을 다시 읽는다. (값, ns) 또는 (None, 마지막 ns)."""
     end = time.time() + timeout
     ns = []
@@ -192,6 +257,13 @@ def extra_close(ns):
     return max(hit, key=lambda b: b[1]) if hit else None
 
 
+def session_close(ns):
+    """세션 만료 팝업의 닫기. 이 팝업의 닫기는 Button 이 아니라 Link 로 잡힌다."""
+    hit = [b for lbl, b, a in ns if lbl == "닫기" and kind(a) in ("Button", "Link") and shown(a) and a.get("web")
+           and b[1] > 0.13 * H]
+    return max(hit, key=lambda b: b[1]) if hit else None
+
+
 def list_window(ns):
     """목록에서 카드를 눌러도 되는 세로 범위. 위는 탭 줄 아래, 아래는 하단 메뉴 위."""
     tab = find(ns, TAB, ("Link",), hidden=True)
@@ -210,18 +282,47 @@ def scroll_by(dy: float):
     for _ in range(math.ceil(abs(dy) / step)):
         part = max(-step, min(step, dy))
         dy -= part
+        # 떼기 전에 0.8초 멈춰야 관성이 붙지 않는다 (0.15초면 180포인트쯤 더 굴러가 되돌아와야 했다).
+        # 끌기 시작할 때 20포인트쯤은 스크롤로 잡히지 않아 그만큼 더 끈다.
         if part > 0:
-            d.swipe(W / 2, bottom, W / 2, bottom - part, duration=max(0.25, part / 900))
+            d.swipe(W / 2, bottom, W / 2, max(60, bottom - part - 20), duration=max(0.25, part / 900), hold=0.8)
         else:
-            d.swipe(W / 2, top, W / 2, top - part, duration=max(0.25, -part / 900))
-        time.sleep(0.25)
+            d.swipe(W / 2, top, W / 2, min(H - 60, top - part + 20), duration=max(0.25, -part / 900), hold=0.8)
+        time.sleep(0.15)
+
+
+# 손을 바로 떼는 빠른 쓸기가 관성으로 굴러가는 거리 (iPhone 14 Pro 에서 잰 값): (굴러가는 거리, 끄는 거리, 끄는 시간)
+FLICKS = ((1480, 500, 0.2), (2450, 500, 0.12), (3550, 500, 0.08))
+
+
+def flick_by(need: float, getter) -> bool:
+    """need 포인트를 넘지 않는 가장 큰 쓸기로 한 번에 넘기고 멈출 때까지 기다린다. 쓸었으면 True.
+    멈춘 자리는 정확하지 않으므로 남은 거리는 bring 이 다시 읽어 scroll_by 로 맞춘다."""
+    pick = [f for f in FLICKS if f[0] <= abs(need)]
+    if not pick:
+        return False
+    _, drag, dur = pick[-1]
+    top, bottom = 0.22 * H, H - 130
+    if need > 0:
+        d.swipe(W / 2, bottom, W / 2, bottom - drag, duration=dur, hold=0)
+    else:
+        d.swipe(W / 2, top, W / 2, top + drag, duration=dur, hold=0)
+    prev, end = None, time.time() + 7
+    while time.time() < end:  # 관성이 다 풀릴 때까지 3~4초
+        b = getter(nodes())
+        if b is None or (prev is not None and abs(prev - b[1]) <= 1):
+            break
+        prev = b[1]
+        time.sleep(0.15)
+    return True
 
 
 def bring(getter, tries: int = 14):
     """목록에서 getter(ns) 가 돌려주는 bounds 를 누를 수 있는 곳까지 스크롤한다. 누를 점 (x, y), 없으면 None.
 
     대상을 화면 가운데로 가져오지 않고 범위 안에 들어올 만큼만 움직인다."""
-    for _ in range(tries):
+    prev = None
+    for _ in range(tries + 6):
         ns = nodes()
         if on_detail(ns):  # 끌기가 탭으로 들어가 상세가 열렸다
             go_back(ns)
@@ -235,10 +336,19 @@ def bring(getter, tries: int = 14):
         top, bottom = list_window(ns)
         lo, hi = max(b[1], top), min(b[3], bottom)
         if hi - lo >= min(80, b[3] - b[1]):
+            if prev is None or abs(prev[1] - b[1]) > 2:  # 화면이 아직 움직이는 중이면 탭이 먹지 않는다. 두 번 읽어 같은 자리일 때 누른다
+                prev = b
+                time.sleep(0.2)
+                continue
             return b[0] + (b[2] - b[0]) * 0.35, (lo + hi) / 2  # 오른쪽 아래 맨 위로 버튼을 피해 왼쪽을 누른다
         mid = (b[1] + b[3]) / 2
-        scroll_by(mid - (bottom - 110) if mid > bottom - 110 else mid - (top + 110))
-        time.sleep(0.4)
+        need = mid - (bottom - 110) if mid > bottom - 110 else mid - (top + 110)
+        if abs(need) >= FLICKS[0][0] and flick_by(need, getter):  # 먼 거리는 관성을 써서 한 번에 넘긴다
+            prev = None
+            continue
+        scroll_by(need)
+        time.sleep(0.2)
+        prev = None
     raise WrongScreen("누를 곳까지 스크롤하지 못함")
 
 
@@ -264,6 +374,17 @@ def go_back(ns=None) -> bool:
     return False
 
 
+def screen_sig(ns):
+    return (on_list(ns), on_detail(ns), sheet_open(ns), find(ns, BACK, web=True) is not None, len(ns) // 8)
+
+
+def wait_change(before, timeout: float = 1.6):
+    """before 화면에서 다른 화면으로 넘어갈 때까지 기다린다 (고정 대기 대신). 넘어간 뒤 0.2초 더 둔다."""
+    sig = screen_sig(before)
+    wait_for(lambda ns: screen_sig(ns) != sig, timeout=timeout)
+    time.sleep(0.2)
+
+
 def ensure_list(max_back: int = 6):
     """목록이 나올 때까지 뒤로 간다. 목록 화면의 ns 를 돌려준다."""
     for _ in range(max_back + 1):
@@ -272,7 +393,7 @@ def ensure_list(max_back: int = 6):
             return ns
         if not go_back(ns):
             break
-        time.sleep(1.2)
+        wait_change(ns, 1.6)
     raise WrongScreen("목록 화면으로 돌아오지 못함")
 
 
@@ -297,7 +418,7 @@ def open_trial_tab(reload: bool = False):
     for _ in range(25):
         ns = nodes()
         if session_expired(ns):  # 선물하기 세션 만료: 닫으면 선물하기가 종료된다
-            b = extra_close(ns)
+            b = session_close(ns)
             if b is None:
                 raise WrongScreen("세션 만료 팝업을 닫지 못함")
             tap(b)
@@ -361,7 +482,7 @@ def detail_state(timeout: float = 8):
             for lbl, b, a in ns:  # 공유 버튼 오른쪽에 붙은 버튼이 신청 버튼 자리다
                 if kind(a) == "Button" and shown(a) and lbl and b[0] >= share[2] and abs(b[1] - share[1]) < 12:
                     return ("open" if lbl == DETAIL_APPLY else "other:" + lbl), ns
-        time.sleep(0.3)
+        time.sleep(0.15)
     return "timeout", []
 
 
@@ -400,7 +521,8 @@ def start_apply(ns, allow_wish: bool = True) -> str:
             if not allow_wish:
                 return "wish"
             tap(wish)
-            time.sleep(1.5)
+            wait_for(lambda ns: find(ns, "동의하기", ("Button",)) is None
+                     and find(ns, "위시에 담고 신청하기", ("Button",)) is None, timeout=2.5)  # 동의 시트가 내려갈 때까지
             continue
         if find(ns, OPTION_PROMPT, ("Button",)):
             return "option"
@@ -408,7 +530,7 @@ def start_apply(ns, allow_wish: bool = True) -> str:
             return "submit"
         if sheet_apply(ns):
             return "sheet"
-        time.sleep(0.3)
+        time.sleep(0.15)
     return "timeout"
 
 
@@ -451,19 +573,27 @@ def choose_option(p):
         if dd is None:
             return picked
         tap(dd)
-        time.sleep(1.0)
-        ns = nodes()
-        dd = find(ns, OPTION_PROMPT, ("Button",)) or dd
-        texts = [t for t, _, _ in option_nodes(ns, dd)]
+        texts, last, end = [], None, time.time() + 2.5
+        while time.time() < end:  # 옵션 목록이 다 펼쳐질 때까지: 두 번 읽어 같은 목록이면 멈춘 것이다
+            time.sleep(0.2)
+            ns = nodes()
+            dd = find(ns, OPTION_PROMPT, ("Button",)) or dd
+            got = [(t, b[1]) for t, b, _ in option_nodes(ns, dd)]
+            if got and got == last:
+                texts = [t for t, _ in got]
+                break
+            last = got
         if not texts:
             return "옵션 목록을 못 읽음"
         i = pick_option(texts, p)
+        print(time.strftime("%H:%M:%S"), "   옵션 목록:", " | ".join(texts)[:400], flush=True)
         if isinstance(i, str):
             return i
         if not tap_option(i, dd):
             return "옵션을 누르지 못함: " + texts[i]
         picked.append(texts[i])
-        time.sleep(1.0)
+        wait_for(lambda ns, dd=dd, texts=texts: [t for t, _, _ in option_nodes(ns, dd)] != texts, timeout=1.5)  # 목록이 접힐 때까지
+        time.sleep(0.3)
     return picked
 
 
@@ -480,7 +610,7 @@ def to_submit_page() -> bool:
 
 def submit() -> bool:
     """신청 페이지에서 신청 완료하기를 누르고 완료 팝업을 닫는다. 완료 팝업을 봤으면 True."""
-    time.sleep(0.8)  # 위시 토스트(목록보기)가 하단을 덮고 있으면 첫 탭이 먹지 않는다
+    time.sleep(0.5)  # 위시 토스트(목록보기)가 하단을 덮고 있으면 첫 탭이 먹지 않는다
     done = None
     for _ in range(3):
         ns = nodes()
@@ -501,7 +631,8 @@ def submit() -> bool:
     b = extra_close(ns)
     if b is not None:
         tap(b)
-        time.sleep(1.0)
+        wait_for(lambda ns: not has(ns, DONE_PREFIX, prefix=True), timeout=2.5)  # 팝업이 닫히면 목록으로 돌아간다
+        time.sleep(0.2)
     return True
 
 
