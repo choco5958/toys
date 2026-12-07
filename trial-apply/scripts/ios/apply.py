@@ -191,8 +191,7 @@ def one_pass():
             pt = bring(lambda ns: find(ns, MORE, ("Button",), hidden=True))
             if pt is not None:
                 d.tap(*pt)
-                time.sleep(2)
-                ns = nodes()
+                _, ns = trial_ios.wait_for(lambda ns: len(cards(ns)) > len(vis), timeout=4.0)  # 늘어나는 즉시 다음으로
                 dead_more = 0 if len(cards(ns)) > len(vis) else dead_more + 1
                 continue
         break

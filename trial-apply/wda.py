@@ -149,17 +149,29 @@ class WDA:
         self._s("POST", "/actions", {"actions": [
             {"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"}, "actions": steps}]})
 
-    def swipe(self, x1: float, y1: float, x2: float, y2: float, duration: float = 0.4, hold: float = 0.15):
+    def swipe(self, x1: float, y1: float, x2: float, y2: float, duration: float = 0.4, hold: float = 0.15,
+              tail: float = 0):
         """손가락을 대고 duration 초 동안 끌고, hold 초 멈췄다가 뗀다. 멈췄다 떼면 관성 없이 끈 만큼만 움직인다.
+        tail 을 주면 멈추는 대신 마지막 tail 포인트를 0.25초에 걸쳐 천천히 끌고 뗀다. 관성이 없는 건 같고 0.7초쯤 빠르다.
         (/wda/dragfromtoforduration 의 duration 은 끌기 전 누르고 있는 시간이라 웹뷰가 스크롤로 받지 않는다)"""
         self.check_front()
         steps = [
             {"type": "pointerMove", "duration": 0, "x": x1, "y": y1},
             {"type": "pointerDown", "button": 0},
-            {"type": "pointerMove", "duration": int(duration * 1000), "x": x2, "y": y2},
-            {"type": "pause", "duration": int(hold * 1000)},
-            {"type": "pointerUp", "button": 0},
         ]
+        dist = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        if tail and dist > tail:
+            k = tail / dist
+            steps += [
+                {"type": "pointerMove", "duration": int(duration * 1000), "x": x2 - (x2 - x1) * k, "y": y2 - (y2 - y1) * k},
+                {"type": "pointerMove", "duration": 250, "x": x2, "y": y2},
+            ]
+        else:
+            steps += [
+                {"type": "pointerMove", "duration": int(duration * 1000), "x": x2, "y": y2},
+                {"type": "pause", "duration": int(hold * 1000)},
+            ]
+        steps.append({"type": "pointerUp", "button": 0})
         self._s("POST", "/actions", {"actions": [
             {"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"}, "actions": steps}]})
 

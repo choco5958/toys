@@ -278,21 +278,22 @@ def list_window(ns):
 def scroll_by(dy: float):
     """페이지를 dy 포인트만큼 위로 올린다 (음수면 내린다). 두 열 사이 빈 틈을 잡고 끈다."""
     top, bottom = 0.22 * H, H - 130
-    step = bottom - top
+    step = (H - 70 - top) / 1.07  # 더 끄는 만큼을 빼고 한 번에 끌 수 있는 거리
     for _ in range(math.ceil(abs(dy) / step)):
         part = max(-step, min(step, dy))
         dy -= part
-        # 떼기 전에 0.8초 멈춰야 관성이 붙지 않는다 (0.15초면 180포인트쯤 더 굴러가 되돌아와야 했다).
-        # 끌기 시작할 때 20포인트쯤은 스크롤로 잡히지 않아 그만큼 더 끈다.
+        # 바로 떼면 관성으로 180포인트쯤 더 굴러가므로 마지막 30포인트를 천천히 끌고 뗀다 (wda.swipe 의 tail).
+        # 끌기 시작할 때 스크롤로 잡히지 않는 만큼(끈 거리의 7% + 10포인트)을 더 끈다.
+        extra = 10 + 0.07 * abs(part)
         if part > 0:
-            d.swipe(W / 2, bottom, W / 2, max(60, bottom - part - 20), duration=max(0.25, part / 900), hold=0.8)
+            d.swipe(W / 2, bottom, W / 2, max(60, bottom - part - extra), duration=0.3, tail=30)
         else:
-            d.swipe(W / 2, top, W / 2, min(H - 60, top - part + 20), duration=max(0.25, -part / 900), hold=0.8)
-        time.sleep(0.15)
+            d.swipe(W / 2, top, W / 2, min(H - 60, top - part + extra), duration=0.3, tail=30)
 
 
 # 손을 바로 떼는 빠른 쓸기가 관성으로 굴러가는 거리 (iPhone 14 Pro 에서 잰 값): (굴러가는 거리, 끄는 거리, 끄는 시간)
-FLICKS = ((1480, 500, 0.2), (2450, 500, 0.12), (3550, 500, 0.08))
+# 이보다 가까우면 scroll_by 로 나눠 끄는 쪽이 빠르다 (한 번에 535포인트, 1.2초).
+FLICKS = ((2450, 500, 0.12), (3550, 500, 0.08))
 
 
 def flick_by(need: float, getter) -> bool:
@@ -341,13 +342,14 @@ def bring(getter, tries: int = 14):
                 time.sleep(0.2)
                 continue
             return b[0] + (b[2] - b[0]) * 0.35, (lo + hi) / 2  # 오른쪽 아래 맨 위로 버튼을 피해 왼쪽을 누른다
+        # 대상을 가는 방향의 먼 쪽 끝에 놓는다. 그래야 다음 줄 카드까지 화면에 들어와 스크롤 횟수가 준다
+        half = min((b[3] - b[1]) / 2 + 8, (bottom - top) / 2)
         mid = (b[1] + b[3]) / 2
-        need = mid - (bottom - 110) if mid > bottom - 110 else mid - (top + 110)
+        need = mid - (top + half) if mid > (top + bottom) / 2 else mid - (bottom - half)
         if abs(need) >= FLICKS[0][0] and flick_by(need, getter):  # 먼 거리는 관성을 써서 한 번에 넘긴다
             prev = None
             continue
         scroll_by(need)
-        time.sleep(0.2)
         prev = None
     raise WrongScreen("누를 곳까지 스크롤하지 못함")
 
