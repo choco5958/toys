@@ -99,6 +99,19 @@ def app_package() -> str:
     return pkg
 
 
+def close_promo_popup(wait: float = 0):
+    """선물하기 홈에 뜨는 광고 팝업(WISH:NOW 쿠폰 등)을 닫는다.
+    오른쪽 위 X 도 '닫기' 라서 헤더 아래(y 400 이후)에 있는 닫기 버튼만 누른다."""
+    time.sleep(wait)
+    for _ in range(3):
+        hit = [b for lbl, b, a in nodes() if lbl == "닫기" and a.get("clickable") == "true" and b[1] > 400]
+        if not hit:
+            return
+        b = hit[0]
+        d.click((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+        time.sleep(1.2)
+
+
 def open_trial_tab():
     """메신저 앱 친구 탭 상단 선물하기 > 체험단 탭으로 들어간다."""
     if session_expired():  # 선물하기 세션 만료: 닫기 누르면 선물하기가 종료된다
@@ -127,6 +140,7 @@ def open_trial_tab():
         btn.click()
     if not d(description="홈").wait(timeout=10):
         raise WrongScreen("선물하기 화면이 열리지 않음")
+    close_promo_popup(wait=2)
     to_top()  # 탭 줄이 접혀 있으면 엉뚱한 곳이 눌린다
     tab = d(description="체험단")
     for _ in range(4):  # 상단 탭 줄은 가로 스크롤이라 오른쪽 끝 체험단이 가려져 있다
@@ -164,6 +178,7 @@ def at_top() -> bool:
 
 def to_top():
     for _ in range(4):
+        close_promo_popup()
         if at_top():
             return
         top = d(description="맨 위로")

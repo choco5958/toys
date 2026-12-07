@@ -150,8 +150,11 @@ def process(name, p):
     # 위시 담기 시트 또는 옵션 시트 또는 바로 신청 페이지
     end = time.time() + 8
     while time.time() < end:
-        if any_label("위시에 담고 신청하기"):
-            any_label("위시에 담고 신청하기").click()
+        wish = any_label("위시에 담고 신청하기")
+        if wish is None and any_label("친구에게 공개 위시로 추가하기"):  # 2026-12 개편: 버튼이 동의하기로 바뀜
+            wish = any_label("동의하기")
+        if wish is not None:
+            wish.click()
             time.sleep(1.5)
             continue
         if node_with("옵션을 선택해주세요") or node_with(DETAIL_APPLY, left=64) or any_label("신청 완료하기"):
@@ -220,6 +223,7 @@ def one_pass():
     open_trial_tab()
     to_top()
     stale, blank, seen, new_names, handled, dead_more = 0, 0, set(), 0, 0, 0
+    tried = set()  # 확인 필요로 끝난 상품을 같은 패스에서 끝없이 다시 열지 않는다
     while limit > 0:
         vis = cards()
         new = [n for n, _ in vis if n not in seen]
@@ -234,11 +238,12 @@ def one_pass():
             elif p["mode"] == "ask":
                 record(n, "질문", why=p.get("why", ""))
         todo = [(n, b) for n, b in vis
-                if plan_for(n)["mode"] in ("apply", "size") and not done(n) and (only is None or only in n)]
+                if plan_for(n)["mode"] in ("apply", "size") and not done(n) and n not in tried and (only is None or only in n)]
         clicked = False
         for n, b in todo:
             if clip_tap(b):
                 log("처리:", n[:50], plan_for(n))
+                tried.add(n)
                 try:
                     process(n, plan_for(n))
                 except Exception as e:  # noqa: BLE001
