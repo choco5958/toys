@@ -22,12 +22,14 @@ ITEMS = LOCAL / "items.json"
 DETAIL_APPLY = "선물 체험단 신청하기"
 TAB = "체험단"
 BACK = "돌아가기"
+HOME_TABS = ("모집중 체험단", "신청한 체험단")  # 체험단 홈 페이지 위쪽에 붙어 있는 두 버튼
 SHARE = "공유"
 MORE = "더보기"
 OPTION_PROMPT = "옵션을 선택해주세요"
 SUBMIT = "신청 완료하기"
 DONE_PREFIX = "체험단 신청이 완료"
 WISH_NOTICE = "친구에게 공개 위시로 추가하기"
+WISH_ERROR = "동의 처리를 완료하지 못했어요"  # 위시 동의가 거절되면 뜨는 팝업 (취소 / 다시시도)
 SHEET_BUTTONS = (OPTION_PROMPT, "신청할 옵션 선택", "동의하기", "위시에 담고 신청하기")
 
 
@@ -64,7 +66,9 @@ def app_bundle() -> str:
 d = WDA(setting("WDA_URL", 'export WDA_URL="$(scripts/ios/connect.sh)" 로 넘겨 주세요'))
 W, H = d.size()
 FAST = os.environ.get("TRIAL_FAST", "1") != "0"  # 0 이면 WDA 가 계산한 visible 을 그대로 쓴다 (느리다)
+USE_HOME = os.environ.get("TRIAL_LIST", "home") != "tab"  # tab 이면 체험단 홈 대신 선물하기 홈의 체험단 탭에서 한다
 VISCHECK = os.environ.get("TRIAL_VISCHECK") == "1"
+TRACE = os.environ.get("TRIAL_TIMING") == "1"  # 카드를 찾아가는 동안의 위치와 끌기를 찍는다
 DUMP_DIR = os.environ.get("TRIAL_DUMP_DIR")  # 넣으면 읽은 화면을 전부 XML 로 남긴다 (디버그)
 _dumps = 0
 
@@ -136,7 +140,8 @@ def geo_visible(ns):
     """visible 속성 없이 읽은 웹 화면에서 보이는 노드를 위치로 가린다: [(bounds, attrs, 보임)].
     크기가 있고 가운데가 화면 안이면 보이는 것으로 본다. 화면 위쪽에 걸려 잘린 노드(접힌 헤더)와,
     고정된 헤더나 탭 줄 밑으로 말려 올라간 웹 노드는 뺀다."""
-    bands = [b for lbl, b, a in ns if a.get("web") and kind(a) == "Link" and lbl in (BACK, TAB)]
+    bands = [b for lbl, b, a in ns if a.get("web") and (
+        (kind(a) == "Link" and lbl in (BACK, TAB)) or (kind(a) == "Button" and lbl in HOME_TABS))]
     limit = max((b[3] for b in bands), default=0)
     out = []
     for _, b, a in ns:
@@ -231,9 +236,36 @@ def on_screen(b) -> bool:
     return 0 <= (b[0] + b[2]) / 2 <= W and 0 <= (b[1] + b[3]) / 2 <= H
 
 
+def home_tab(ns):
+    """체험단 홈 페이지의 `모집중 체험단` 버튼 bounds. 그 페이지가 아니면 None."""
+    hit = [find(ns, lbl, ("Button",), hidden=True, web=True) for lbl in HOME_TABS]
+    if not all(hit):
+        return None
+    on = any(lbl == HOME_TABS[0] and kind(a) == "Button" and (a.get("value") == "1" or "Selected" in a.get("traits", ""))
+             for lbl, _, a in ns)
+    return hit[0] if on else None  # `신청한 체험단` 쪽이 골라져 있으면 목록으로 보지 않는다
+
+
+def on_home(ns) -> bool:
+    """체험단 홈: 모집 중인 체험단 전체가 최근 등록순으로 나오는 페이지 (`총 N개`, 스크롤하면 이어서 불러온다).
+    선물하기 홈의 체험단 탭과 달리 위쪽 배너가 없고 더보기 버튼도 없다."""
+    tab = home_tab(ns)
+    return tab is not None and on_screen(tab) and find(ns, SHARE, ("Button",)) is None and bool(cards(ns))
+
+
+def home_total(ns):
+    """체험단 홈의 `총 N개`. 못 읽으면 None."""
+    for lbl, _, a in ns:
+        if a.get("web") and lbl.startswith("총 ") and lbl.endswith("개") and lbl[2:-1].replace(",", "").isdigit():
+            return int(lbl[2:-1].replace(",", ""))
+    return None
+
+
 def on_list(ns) -> bool:
-    """체험단 목록: 상단 탭 줄의 체험단이 화면 안에 있고 2열 카드가 있다.
+    """체험단 목록: 상단 탭 줄의 체험단이 화면 안에 있고 2열 카드가 있다. 체험단 홈 페이지도 목록이다.
     탭 링크의 visible 값은 스크롤 위치에 따라 틀릴 때가 있어서 위치로 본다."""
+    if on_home(ns):
+        return True
     tab = find(ns, TAB, ("Link",), hidden=True)
     return tab is not None and on_screen(tab) and find(ns, SHARE, ("Button",)) is None and bool(cards(ns))
 
@@ -266,7 +298,7 @@ def session_close(ns):
 
 def list_window(ns):
     """목록에서 카드를 눌러도 되는 세로 범위. 위는 탭 줄 아래, 아래는 하단 메뉴 위."""
-    tab = find(ns, TAB, ("Link",), hidden=True)
+    tab = home_tab(ns) or find(ns, TAB, ("Link",), hidden=True)
     top = (tab[3] if tab else 0.16 * H) + 20
     navs = [b[1] for lbl, b, a in ns if lbl == "탐색" and H / 2 < b[1] < H - 10]
     bottom = (min(navs) if navs else H - 50) - 12  # 아래로 스크롤하면 하단 메뉴가 화면 밖으로 내려간다
@@ -275,11 +307,16 @@ def list_window(ns):
 
 # ---- 이동 ------------------------------------------------------------------
 
+def scroll_step() -> float:
+    """끌기 한 번에 움직일 수 있는 거리 (scroll_by 가 더 끄는 만큼을 뺀 값)."""
+    return (H - 70 - 0.22 * H) / 1.07
+
+
 def scroll_by(dy: float):
     """페이지를 dy 포인트만큼 위로 올린다 (음수면 내린다). 두 열 사이 빈 틈을 잡고 끈다."""
     top, bottom = 0.22 * H, H - 130
-    step = (H - 70 - top) / 1.07  # 더 끄는 만큼을 빼고 한 번에 끌 수 있는 거리
-    for _ in range(math.ceil(abs(dy) / step)):
+    step = scroll_step()
+    for _ in range(math.ceil(abs(dy) / step - 0.02)):
         part = max(-step, min(step, dy))
         dy -= part
         # 바로 떼면 관성으로 180포인트쯤 더 굴러가므로 마지막 30포인트를 천천히 끌고 뗀다 (wda.swipe 의 tail).
@@ -291,18 +328,24 @@ def scroll_by(dy: float):
             d.swipe(W / 2, top, W / 2, min(H - 60, top - part + extra), duration=0.3, tail=30)
 
 
-# 손을 바로 떼는 빠른 쓸기가 관성으로 굴러가는 거리 (iPhone 14 Pro 에서 잰 값): (굴러가는 거리, 끄는 거리, 끄는 시간)
-# 이보다 가까우면 scroll_by 로 나눠 끄는 쪽이 빠르다 (한 번에 535포인트, 1.2초).
-FLICKS = ((2450, 500, 0.12), (3550, 500, 0.08))
+# 손을 바로 떼는 빠른 쓸기는 관성으로 (100 + 0.553 * 속도) 포인트를 굴러간다. iPhone 14 Pro 에서 500포인트를
+# 0.2 / 0.12 / 0.08초에 끌어 잰 값(1485 / 2450 / 3550)에 맞춘 식이다. 멈출 때까지 4초쯤 걸리므로
+# 끌기 세 번(한 번에 550포인트, 1.5초)으로 못 가는 거리에만 쓴다.
+FLICK_MIN = 1700
+FLICK_DRAG = 500
 
 
-def flick_by(need: float, getter) -> bool:
-    """need 포인트를 넘지 않는 가장 큰 쓸기로 한 번에 넘기고 멈출 때까지 기다린다. 쓸었으면 True.
-    멈춘 자리는 정확하지 않으므로 남은 거리는 bring 이 다시 읽어 scroll_by 로 맞춘다."""
-    pick = [f for f in FLICKS if f[0] <= abs(need)]
-    if not pick:
+def flick_by(need: float, getter, at_end: bool = False) -> bool:
+    """need 포인트를 관성으로 한 번에 넘기고 멈출 때까지 기다린다. 쓸었으면 True.
+    멈춘 자리는 100포인트쯤 어긋날 수 있다. bring 이 다시 읽어 모자란 만큼 scroll_by 로 맞춘다.
+    at_end 는 대상이 페이지 맨 끝에 있을 때다 (더보기 버튼). 지나칠 수 없으니 가장 세게 쓸고, 끝에 닿으면 바로 멈춘다."""
+    if at_end and abs(need) > 900:
+        drag, dur = 600, 0.05
+    elif abs(need) >= FLICK_MIN:
+        drag = FLICK_DRAG
+        dur = max(0.05, min(0.25, drag * 0.553 / (abs(need) - 100)))
+    else:
         return False
-    _, drag, dur = pick[-1]
     top, bottom = 0.22 * H, H - 130
     if need > 0:
         d.swipe(W / 2, bottom, W / 2, bottom - drag, duration=dur, hold=0)
@@ -318,13 +361,45 @@ def flick_by(need: float, getter) -> bool:
     return True
 
 
-def bring(getter, tries: int = 14):
+_moving = False  # 쓸어 내린 목록이 아직 굴러가는 중일 수 있다
+
+
+def settle(getter, timeout: float = 5.0):
+    """getter 가 가리키는 노드가 두 번 연속 같은 자리에 있을 때까지 기다린다."""
+    prev, end = None, time.time() + timeout
+    while time.time() < end:
+        b = getter(nodes())
+        if b is not None and prev is not None and abs(b[1] - prev) < 1:
+            return
+        prev = b[1] if b is not None else None
+        time.sleep(0.15)
+
+
+def load_more(ns):
+    """체험단 홈에서 목록 끝까지 쓸어 내려 다음 카드를 불러온다. 다시 읽은 ns 를 돌려준다 (카드가 늘지 않았을 수도 있다)."""
+    global _moving
+    count = len(cards(ns))
+    bottom = H - 130
+    d.swipe(W / 2, bottom, W / 2, bottom - 600, duration=0.05, hold=0)
+    _, ns = wait_for(lambda ns: len(cards(ns)) > count, timeout=4.0)  # 여기서는 멈출 때까지 기다리지 않는다
+    _moving = True  # 누를 카드가 있을 때만 bring 이 멈추기를 기다린다
+    return ns
+
+
+def bring(getter, tries: int = 14, at_end: bool = False):
     """목록에서 getter(ns) 가 돌려주는 bounds 를 누를 수 있는 곳까지 스크롤한다. 누를 점 (x, y), 없으면 None.
 
     대상을 화면 가운데로 가져오지 않고 범위 안에 들어올 만큼만 움직인다."""
+    global _moving
     prev = None
+    t0, trace = time.time(), []
+    if _moving:
+        settle(getter)
+        _moving = False
     for _ in range(tries + 6):
         ns = nodes()
+        if TRACE and getter(ns) is not None:
+            trace.append(f"{time.time() - t0:.1f}s y={getter(ns)[1]:.0f}")
         if on_detail(ns):  # 끌기가 탭으로 들어가 상세가 열렸다
             go_back(ns)
             time.sleep(1.2)
@@ -336,19 +411,33 @@ def bring(getter, tries: int = 14):
             return None
         top, bottom = list_window(ns)
         lo, hi = max(b[1], top), min(b[3], bottom)
-        if hi - lo >= min(80, b[3] - b[1]):
+        if hi - lo >= min(80, 0.6 * (b[3] - b[1])):  # 카드는 80포인트, 작은 버튼은 높이의 60%가 보이면 누른다
             if prev is None or abs(prev[1] - b[1]) > 2:  # 화면이 아직 움직이는 중이면 탭이 먹지 않는다. 두 번 읽어 같은 자리일 때 누른다
                 prev = b
                 time.sleep(0.2)
                 continue
+            if TRACE:
+                print(time.strftime("%H:%M:%S"), "   찾아가기:", " > ".join(trace), flush=True)
             return b[0] + (b[2] - b[0]) * 0.35, (lo + hi) / 2  # 오른쪽 아래 맨 위로 버튼을 피해 왼쪽을 누른다
-        # 대상을 가는 방향의 먼 쪽 끝에 놓는다. 그래야 다음 줄 카드까지 화면에 들어와 스크롤 횟수가 준다
-        half = min((b[3] - b[1]) / 2 + 8, (bottom - top) / 2)
         mid = (b[1] + b[3]) / 2
-        need = mid - (top + half) if mid > (top + bottom) / 2 else mid - (bottom - half)
-        if abs(need) >= FLICKS[0][0] and flick_by(need, getter):  # 먼 거리는 관성을 써서 한 번에 넘긴다
+        center = mid - (top + bottom) / 2  # 대상을 화면 가운데에 놓는 거리
+        if (at_end and abs(center) > 900) or abs(center) >= FLICK_MIN:  # 먼 거리는 관성을 써서 한 번에 넘긴다
+            if TRACE:
+                trace.append(f"쓸기 {center:.0f}")
+            flick_by(center, getter, at_end)
             prev = None
             continue
+        # 끌기 횟수는 대상이 화면에 들어오는 데 필요한 만큼만 쓰고, 그 안에서 대상을 가는 방향의 먼 쪽 끝까지 보낸다.
+        # 그래야 다음 줄 카드까지 화면에 들어와 다음 상품은 스크롤 없이 누른다.
+        half = min((b[3] - b[1]) / 2 + 24, (bottom - top) / 2)  # 끌기가 10포인트쯤 어긋나도 대상이 잘리지 않게 여유를 둔다
+        down = mid > (top + bottom) / 2
+        least = (mid + half - bottom) if down else (mid - half - top)  # 대상 전체가 화면에 들어오는 최소 거리
+        far = (mid - half - top) if down else (mid + half - bottom)  # 먼 쪽 끝에 놓는 거리
+        step = scroll_step()
+        limit = max(1, math.ceil(abs(least) / step)) * step
+        need = least if at_end else max(-limit, min(limit, far))  # 페이지 끝의 버튼은 들어올 만큼만 움직인다
+        if TRACE:
+            trace.append(f"끌기 {need:.0f}")
         scroll_by(need)
         prev = None
     raise WrongScreen("누를 곳까지 스크롤하지 못함")
@@ -358,6 +447,11 @@ def go_back(ns=None) -> bool:
     """한 단계 뒤로. 시트는 닫고, 그 밖에는 헤더의 돌아가기를 누르고, 팝업은 닫는다.
     선물하기 웹뷰 안에서만 움직인다. 누를 게 없으면 False."""
     ns = ns if ns is not None else nodes()
+    if has(ns, WISH_ERROR, prefix=True):  # 이 팝업이 시트의 닫기 손잡이를 덮고 있다. 먼저 취소로 닫는다
+        b = find(ns, "취소", ("Button",), web=True)
+        if b is not None:
+            tap(b)
+            return True
     if sheet_open(ns):
         b = extra_close(ns)  # 위시 동의 시트는 위쪽 닫기 손잡이로만 닫힌다
         if b is not None:
@@ -399,6 +493,66 @@ def ensure_list(max_back: int = 6):
     raise WrongScreen("목록 화면으로 돌아오지 못함")
 
 
+def back_to_origin():
+    """신청을 끝낸 뒤, 상품을 눌렀던 원래 목록으로 돌아간다. 목록 화면의 ns 를 돌려준다.
+
+    체험단 홈에서 신청했으면 완료 팝업을 닫는 것만으로 원래 위치에 돌아온다.
+    체험단 탭에서 신청했으면 팝업을 닫을 때 새 목록이 맨 위에서 열린다 (더보기로 불러온 카드도 없다). 여기서 돌아가기를
+    두 번 누르면 상세를 거쳐 원래 목록이 스크롤 위치와 불러온 카드 그대로 나온다."""
+    _, ns = wait_for(on_list, timeout=3.0)
+    if on_home(ns):  # 체험단 홈에서 신청했으면 팝업을 닫는 것만으로 원래 위치에 돌아와 있다
+        return ns
+    if not on_list(ns):
+        return ensure_list()
+    for arrived in (on_detail, on_list):
+        b = find(ns, BACK, web=True)
+        if b is None or b[1] < 0:
+            return ensure_list()
+        tap(b)
+        ok, ns = wait_for(arrived, timeout=3.0)
+        if not ok:
+            return ensure_list()
+    time.sleep(0.2)
+    return ns
+
+
+def open_home() -> bool:
+    """선물하기 안에서 체험단 홈으로 간다: 하단 메뉴의 선물함 > `선물 체험단 N개 모집중`. 못 가면 False.
+    하단 메뉴는 아래로 스크롤하면 숨으므로 안 보이면 조금 올려서 띄운다."""
+    lifted = False
+    for _ in range(8):
+        ns = nodes()
+        if on_home(ns):
+            return True
+        link = next((b for lbl, b, a in ns if a.get("web") and kind(a) == "Link"
+                     and lbl.startswith("선물 체험단") and lbl.endswith("모집중")), None)
+        if link is not None:  # 선물함 화면
+            mid = (link[1] + link[3]) / 2
+            if not 0.2 * H < mid < H - 150:
+                scroll_by(mid - H / 2)
+                continue
+            tap(link)
+            wait_for(on_home, timeout=4.0)
+            continue
+        nav = next((b for lbl, b, a in ns if a.get("web") and kind(a) == "Link" and lbl.startswith("선물함")
+                    and H / 2 < b[1] < H - 10), None)
+        if nav is None:
+            if not any(a.get("web") for _, _, a in ns):  # 선물하기 밖이다
+                return False
+            if on_detail(ns) or sheet_open(ns) or lifted:  # 상세와 시트에는 하단 메뉴가 없다
+                if not go_back(ns):
+                    return False
+                wait_change(ns, 2.0)
+                lifted = False
+            else:
+                scroll_by(-200)
+                lifted = True
+            continue
+        tap(nav)
+        wait_change(ns, 3.0)
+    return False
+
+
 _started = False
 
 
@@ -417,6 +571,7 @@ def open_trial_tab(reload: bool = False):
         d.guard_app(bundle)
         _started = True
     d.check_front()  # 도중에 다른 앱이 앞에 와 있으면 사용자가 폰을 쓰는 중이다. 끌어오지 않고 멈춘다 (WrongApp)
+    tried_home = False
     for _ in range(25):
         ns = nodes()
         if session_expired(ns):  # 선물하기 세션 만료: 닫으면 선물하기가 종료된다
@@ -428,6 +583,25 @@ def open_trial_tab(reload: bool = False):
             continue
         if on_list(ns) and not reload:
             return ns
+        if on_home(ns):  # 새로 불러온다: 맨 위로 올려 하단 메뉴를 띄우고 선물함을 거쳐 다시 들어온다
+            reload = False
+            up = find(ns, "맨 위로", ("Button",), web=True)
+            if up is not None:
+                tap(up)
+                time.sleep(1.2)
+                ns = nodes()
+            nav = next((b for lbl, b, a in ns if a.get("web") and kind(a) == "Link" and lbl.startswith("선물함")
+                        and H / 2 < b[1] < H - 10), None)
+            if nav is not None:
+                tap(nav)
+                wait_for(lambda ns: not on_home(ns), timeout=3.0)
+                open_home()
+            continue
+        if USE_HOME and not tried_home and any(a.get("web") for _, _, a in ns):  # 선물하기 안이면 체험단 홈으로 간다
+            tried_home = True
+            if open_home():
+                reload = False
+            continue
         tab = find(ns, TAB, ("Link",), hidden=True)
         if tab is not None:  # 선물하기 안, 상단 탭 줄이 있는 화면
             popup = None if on_list(ns) else extra_close(ns)
@@ -509,13 +683,16 @@ def sheet_apply(ns):
 def start_apply(ns, allow_wish: bool = True) -> str:
     """상세의 신청 버튼을 누르고 다음 단계가 뜰 때까지 간다.
 
-    돌려주는 값: option(옵션 시트) / sheet(옵션 없이 신청 버튼만) / submit(신청 페이지) / wish(위시 동의 앞에서 멈춤) / timeout"""
+    돌려주는 값: option(옵션 시트) / sheet(옵션 없이 신청 버튼만) / submit(신청 페이지) / wish(위시 동의 앞에서 멈춤)
+    / wish_error(위시 동의가 거절됨) / timeout"""
     share = find(ns, SHARE, ("Button",))
     btn = next(b for lbl, b, a in ns if lbl == DETAIL_APPLY and kind(a) == "Button" and shown(a) and b[0] >= share[2])
     tap(btn)
     end = time.time() + 10
     while time.time() < end:
         ns = nodes()
+        if has(ns, WISH_ERROR, prefix=True):
+            return "wish_error"
         wish = find(ns, "위시에 담고 신청하기", ("Button",))
         if wish is None and has(ns, WISH_NOTICE):  # 2026-12 개편: 버튼이 동의하기로 바뀜
             wish = find(ns, "동의하기", ("Button",))

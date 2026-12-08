@@ -32,6 +32,13 @@ class SessionExpired(WrongScreen):
     pass
 
 
+class WishRefused(RuntimeError):
+    pass
+
+
+wish_errors = 0
+
+
 def plan_for(name):
     if name in OVERRIDES:
         return OVERRIDES[name]
@@ -104,8 +111,17 @@ def _process(name, p):
         record(name, "신청 불가", button=state)
         return ensure_list()
 
+    global wish_errors
     stage = start_apply(ns)
     mark("동의")
+    if stage == "wish_error":  # 동의 처리를 완료하지 못했어요 (취소 / 다시시도). 위시가 가득 찼을 때로 보인다
+        wish_errors += 1
+        record(name, "확인 필요", detail="위시 동의가 거절됨")
+        ensure_list()
+        if wish_errors >= 3:
+            raise WishRefused("위시 동의가 세 번 연속 거절됨. 위시 목록이 가득 찼는지 확인해 주세요")
+        return
+    wish_errors = 0
     picked = []
     if stage == "option":
         picked = choose_option(p)
@@ -124,7 +140,7 @@ def _process(name, p):
         return ensure_list()
     mark("완료")
     record(name, "신청 완료", option=picked)
-    return ensure_list()
+    return trial_ios.back_to_origin()
 
 
 def one_pass():
@@ -172,7 +188,7 @@ def one_pass():
                 d.tap(*pt)
             try:
                 process(n, plan_for(n))
-            except (WrongApp, SessionExpired):
+            except (WrongApp, SessionExpired, WishRefused):
                 raise
             except Exception as e:  # noqa: BLE001
                 log("오류:", repr(e)[:200])
@@ -188,12 +204,16 @@ def one_pass():
             handled += 1
             continue
         if deep and dead_more < 3 and find(ns, MORE, ("Button",), hidden=True):  # 눌러도 안 늘어나는 더보기 무한 반복 방지
-            pt = bring(lambda ns: find(ns, MORE, ("Button",), hidden=True))
+            pt = bring(lambda ns: find(ns, MORE, ("Button",), hidden=True), at_end=True)
             if pt is not None:
                 d.tap(*pt)
                 _, ns = trial_ios.wait_for(lambda ns: len(cards(ns)) > len(vis), timeout=4.0)  # 늘어나는 즉시 다음으로
                 dead_more = 0 if len(cards(ns)) > len(vis) else dead_more + 1
                 continue
+        if trial_ios.on_home(ns) and dead_more < 3 and len(vis) < (trial_ios.home_total(ns) or 10 ** 6):
+            ns = trial_ios.load_more(ns)  # 체험단 홈은 끝까지 내리면 이어서 불러온다. --deep 없이도 전부 본다
+            dead_more = 0 if len(cards(ns)) > len(vis) else dead_more + 1
+            continue
         break
     log(f"패스 끝: 목록 {len(seen)}개, 새 상품 {new_names}개, 처리 {handled}개")
     return new_names, handled
@@ -207,6 +227,9 @@ def main():
             new_names, handled = one_pass()
         except WrongApp as e:  # 사용자가 폰을 쓰는 중일 수 있으니 앱을 다시 끌어오지 않고 멈춘다
             log("중단:", e, "(다시 실행하면 이어서 한다)")
+            break
+        except WishRefused as e:
+            log("중단:", e)
             break
         except WrongScreen as e:
             log("화면 오류, 다시 시작:", e)
