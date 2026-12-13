@@ -12,12 +12,16 @@ pub enum TrayAction {
     ToggleBreathing,
     ToggleCalm,
     ToggleKeyEcho,
+    /// 오늘의 타이핑 통계 켜기/끄기.
+    ToggleTypingStats,
     /// 크기 조절 틀 켜기/끄기.
     ToggleResize,
     /// `Tray::characters` 의 순번.
     Character(usize),
     /// `Tray::jobs` 의 순번 (책상 장비).
     Job(usize),
+    /// 사용자 캐릭터 폴더를 Finder 로 연다.
+    OpenCharactersFolder,
     ToggleLoginItem,
     OpenPermissionSettings,
     Quit,
@@ -30,6 +34,11 @@ pub struct Tray {
     breathing: CheckMenuItem,
     calm: CheckMenuItem,
     key_echo: CheckMenuItem,
+    typing_stats: CheckMenuItem,
+    /// 오늘의 타이핑 통계 한 줄 (누를 수 없는 표시용). 통계가 켜져 있을 때만 메뉴 위쪽에 넣는다.
+    stats: MenuItem,
+    stats_sep: PredefinedMenuItem,
+    stats_shown: bool,
     login: CheckMenuItem,
     /// 크기 조절 틀 (켜져 있으면 체크).
     resize: CheckMenuItem,
@@ -88,13 +97,17 @@ impl Tray {
         send: impl Fn(TrayAction) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let menu = Menu::new();
-        let char_menu = Submenu::new("캐릭터", characters.len() > 1);
+        // 캐릭터가 하나뿐이어도 폴더 열기 항목이 있어서 늘 켜 둔다
+        let char_menu = Submenu::new("캐릭터", true);
         let mut chars = Vec::new();
         for (name, title) in characters {
             let item = CheckMenuItem::new(title, true, name == current, None);
             char_menu.append(&item).map_err(|e| e.to_string())?;
             chars.push((name.clone(), item));
         }
+        // 폴더에 넣은 캐릭터는 다음 실행부터 목록에 나온다
+        let open_chars = MenuItem::new("캐릭터 폴더 열기 (추가한 뒤 다시 실행)", true, None);
+        char_menu.append_items(&[&PredefinedMenuItem::separator(), &open_chars]).map_err(|e| e.to_string())?;
         let job_menu = Submenu::new("직군 (책상 장비)", !jobs.is_empty());
         let mut job_items = Vec::new();
         for (id, title) in jobs {
@@ -106,11 +119,21 @@ impl Tray {
         let breathing = CheckMenuItem::new("숨쉬기", true, cfg.breathing, None);
         let calm = CheckMenuItem::new("반응 줄이기", true, cfg.calm, None);
         let key_echo = CheckMenuItem::new("입력 키 보기", true, cfg.key_echo, None);
+        let typing_stats = CheckMenuItem::new("오늘의 타이핑 통계", true, cfg.typing_stats, None);
+        let stats = MenuItem::new("오늘 0타", false, None);
+        let stats_sep = PredefinedMenuItem::separator();
         let resize = CheckMenuItem::new(resize_label(cfg.size, false), true, false, None);
-        let login = CheckMenuItem::new("로그인 시 자동 실행", crate::mac::bundle_path().is_some(), crate::mac::login_item_enabled(), None);
+        // 켜져 있으면 언제든 끌 수 있고, 켜는 것은 옮겨도 남는 경로의 번들에서만 (DMG 안에서 바로 실행한 경우 제외)
+        let login_ok = crate::mac::login_item_enabled() || crate::mac::login_item_bundle().is_some();
+        let login_label = if crate::mac::bundle_path().is_some_and(|p| !crate::mac::stable_bundle(&p)) {
+            "로그인 시 자동 실행 (응용 프로그램 폴더로 옮긴 뒤 사용)"
+        } else {
+            "로그인 시 자동 실행"
+        };
+        let login = CheckMenuItem::new(login_label, login_ok, crate::mac::login_item_enabled(), None);
         let warning = MenuItem::new("⚠ 입력 모니터링 권한 필요 (설정 열기)", true, None);
         let quit = MenuItem::new("종료", true, None);
-        menu.append_items(&[&char_menu, &job_menu, &visible, &breathing, &calm, &key_echo, &resize, &login, &PredefinedMenuItem::separator(), &quit])
+        menu.append_items(&[&char_menu, &job_menu, &visible, &breathing, &calm, &key_echo, &typing_stats, &resize, &login, &PredefinedMenuItem::separator(), &quit])
             .map_err(|e| e.to_string())?;
 
         let mut ids = vec![
@@ -118,8 +141,10 @@ impl Tray {
             (breathing.id().clone(), TrayAction::ToggleBreathing),
             (calm.id().clone(), TrayAction::ToggleCalm),
             (key_echo.id().clone(), TrayAction::ToggleKeyEcho),
+            (typing_stats.id().clone(), TrayAction::ToggleTypingStats),
             (resize.id().clone(), TrayAction::ToggleResize),
             (login.id().clone(), TrayAction::ToggleLoginItem),
+            (open_chars.id().clone(), TrayAction::OpenCharactersFolder),
             (warning.id().clone(), TrayAction::OpenPermissionSettings),
             (quit.id().clone(), TrayAction::Quit),
         ];
@@ -142,7 +167,7 @@ impl Tray {
             .with_tooltip("typing-pet")
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { _icon: icon, menu, visible, breathing, calm, key_echo, login, resize, characters: chars, jobs: job_items, warning, warning_shown: false, ids })
+        Ok(Self { _icon: icon, menu, visible, breathing, calm, key_echo, typing_stats, stats, stats_sep, stats_shown: false, login, resize, characters: chars, jobs: job_items, warning, warning_shown: false, ids })
     }
 
     /// 순번 -> 캐릭터 폴더 이름.
@@ -167,10 +192,12 @@ impl Tray {
         self.breathing.set_checked(cfg.breathing);
         self.calm.set_checked(cfg.calm);
         self.key_echo.set_checked(cfg.key_echo);
+        self.typing_stats.set_checked(cfg.typing_stats);
         for (id, item) in &self.jobs {
             item.set_checked(cfg.job.as_deref() == Some(id.as_str()));
         }
         self.login.set_checked(crate::mac::login_item_enabled());
+        self.login.set_enabled(crate::mac::login_item_enabled() || crate::mac::login_item_bundle().is_some());
         self.resize.set_checked(resizing);
         self.resize.set_text(resize_label(cfg.size, resizing));
     }
@@ -183,6 +210,27 @@ impl Tray {
         } else if !on && self.warning_shown {
             let _ = self.menu.remove(&self.warning);
             self.warning_shown = false;
+        }
+    }
+
+    /// 오늘의 타이핑 통계 한 줄. `None` 이면 (통계 끔) 메뉴에서 뺀다. 권한 경고가 있으면 그 아래에 둔다.
+    pub fn set_stats(&mut self, label: Option<&str>) {
+        match label {
+            Some(text) => {
+                if self.stats.text() != text {
+                    self.stats.set_text(text);
+                }
+                if !self.stats_shown {
+                    let _ = self.menu.insert_items(&[&self.stats, &self.stats_sep], self.warning_shown as usize);
+                    self.stats_shown = true;
+                }
+            }
+            None if self.stats_shown => {
+                let _ = self.menu.remove(&self.stats);
+                let _ = self.menu.remove(&self.stats_sep);
+                self.stats_shown = false;
+            }
+            None => {}
         }
     }
 
