@@ -13,6 +13,7 @@ use typing_pet::input::{self, Cursor, Input};
 use typing_pet::keyecho::{self, KeyEcho};
 use typing_pet::pet::{Pet, PetState};
 use typing_pet::render::{self, HitMap, Layout, PropHits, Renderer};
+use typing_pet::stats::{self, Stats};
 use typing_pet::tray::{Tray, TrayAction};
 use typing_pet::{mac, trace};
 use winit::application::ApplicationHandler;
@@ -126,6 +127,8 @@ struct App {
     tap_ok: bool,
     next_tap_retry: Option<Instant>,
     redraw_at: Option<Instant>,
+    /// 창이 숨겨졌거나 가려져서 그릴 곳이 없다. 다시 보일 때까지 그리기 예약을 쉰다.
+    occluded: bool,
     last_frame: Option<Instant>,
     frames: u64,
     /// 크기 조절이 멈췄다고 보는 시각. 이때 텍스처를 새 크기로 만들고 설정을 저장한다.
@@ -140,6 +143,16 @@ struct App {
     app_checked: Option<Instant>,
     /// 새로 나온 앱에 머문 시간이 찼는지 다시 볼 시각.
     app_check_at: Option<Instant>,
+    /// 입력 모니터링 권한 안내문이 캐릭터 위에 떠 있다 (창 전체가 클릭을 받는다).
+    notice: bool,
+    /// 안내문을 눌러서 닫았다. 이번 실행에서는 다시 띄우지 않는다 (메뉴바 경고는 남는다).
+    notice_dismissed: bool,
+    /// 오늘의 타이핑 통계 (꺼져 있으면 비어 있는 채로 둔다).
+    stats: Stats,
+    /// 메뉴의 통계 한 줄을 고칠 시각 (키마다 고치지 않고 1초에 한 번).
+    stats_label_at: Option<Instant>,
+    /// 통계를 디스크에 쓸 시각 (바뀐 뒤 1분에 한 번, 그리고 종료할 때).
+    stats_save_at: Option<Instant>,
 }
 
 impl App {
@@ -158,6 +171,7 @@ impl App {
         anim.breathing = cfg.breathing;
         anim.cue_behaviors = !cfg.calm;
         seed(&mut pet, &mut anim, now);
+        let stats = if cfg.typing_stats { Stats::new(Stats::path().and_then(|p| Stats::load(&p)), &stats::today()) } else { Stats::default() };
         Self {
             cfg,
             manifest,
@@ -176,6 +190,7 @@ impl App {
             tap_ok: false,
             next_tap_retry: None,
             redraw_at: None,
+            occluded: false,
             last_frame: None,
             frames: 0,
             settle_at: None,
@@ -183,6 +198,11 @@ impl App {
             apps: AppWatch::default(),
             app_checked: None,
             app_check_at: None,
+            notice: false,
+            notice_dismissed: false,
+            stats,
+            stats_label_at: None,
+            stats_save_at: None,
             bench_until: std::env::var("TYPING_PET_BENCH")
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok())
@@ -199,6 +219,7 @@ impl App {
             if let Some(t) = &mut self.tray {
                 t.set_permission_warning(true);
             }
+            self.set_notice(true);
             return;
         }
         let proxy = self.proxy.clone();
@@ -227,6 +248,69 @@ impl App {
         if let Some(t) = &mut self.tray {
             t.set_permission_warning(!self.tap_ok);
         }
+        self.set_notice(!self.tap_ok);
+    }
+
+    /// 입력 모니터링 권한 안내문 켜기/끄기. 권한이 없으면 커서 위치도 받지 못해 캐릭터를 누를 수 없으므로,
+    /// 안내문이 떠 있는 동안은 창 전체가 클릭을 받고 누르면 시스템 설정을 연다.
+    fn set_notice(&mut self, on: bool) {
+        let on = on && !self.notice_dismissed;
+        if on != self.notice {
+            self.notice = on;
+            self.apply_notice();
+        }
+    }
+
+    /// 안내문 상태를 창과 렌더러에 반영한다 (창을 만든 직후, 크기 조절 틀을 끈 뒤, 화면 배율이 바뀐 뒤에도 부른다).
+    fn apply_notice(&mut self) {
+        let Some(w) = self.window.clone() else { return };
+        if let Some(g) = &mut self.gpu {
+            g.renderer.set_notice(self.notice.then_some(w.scale_factor() as f32));
+        }
+        if self.crop.is_none() {
+            let _ = w.set_cursor_hittest(self.notice || self.hover);
+        }
+        self.request_redraw();
+    }
+
+    /// 메뉴의 통계 한 줄을 지금 값으로 (꺼져 있으면 뺀다).
+    fn show_stats(&mut self) {
+        self.stats_label_at = None;
+        let label = self.cfg.typing_stats.then(|| self.stats.label());
+        if let Some(t) = &mut self.tray {
+            t.set_stats(label.as_deref());
+        }
+    }
+
+    /// 통계를 디스크에 쓴다 (바뀐 것이 있을 때만).
+    fn save_stats(&mut self) {
+        self.stats_save_at = None;
+        if !self.cfg.typing_stats {
+            return;
+        }
+        if let Some(path) = Stats::path() {
+            if let Err(e) = self.stats.save(&path) {
+                log::warn!("타이핑 통계 저장 실패: {e}");
+            }
+        }
+    }
+
+    /// 통계 켜기/끄기. 끄면 세던 값과 파일을 지운다.
+    fn set_typing_stats(&mut self, on: bool) {
+        self.cfg.typing_stats = on;
+        self.stats_save_at = None;
+        if on {
+            self.stats = Stats::new(Stats::path().and_then(|p| Stats::load(&p)), &stats::today());
+        } else {
+            self.stats = Stats::default();
+            if let Some(path) = Stats::path().filter(|p| p.exists()) {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    log::warn!("타이핑 통계 파일 삭제 실패: {e}");
+                }
+            }
+        }
+        self.show_stats();
+        self.save();
     }
 
     /// 지금 책상에 놓을 직군: 자동 전환이 켜져 있으면 맨 앞 앱에 맞는 직군, 대응이 없으면 메뉴에서 고른 직군.
@@ -311,6 +395,10 @@ impl App {
             }
         }
         self.window = Some(window);
+        // 창을 만들기 전에 권한이 없다고 판정됐으면 여기서 안내문을 띄운다
+        if self.notice {
+            self.apply_notice();
+        }
     }
 
     /// 저장된 위치가 지금 연결된 화면 밖이면 주 화면 우하단.
@@ -454,6 +542,13 @@ impl App {
         let t_acq = Instant::now();
         let tex = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            // 숨긴 창, 잠긴 화면, 꺼진 디스플레이: 다시 요청하면 바로 또 실패해서 쉬지 않고 돈다.
+            // 다시 보일 때 (WindowEvent::Occluded(false)) 그린다.
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                self.occluded = true;
+                self.last_frame = None;
+                return;
+            }
             other => {
                 log::debug!("surface 텍스처 없음: {other:?}");
                 gpu.surface.configure(&gpu.renderer.device, &gpu.config);
@@ -461,6 +556,7 @@ impl App {
                 return;
             }
         };
+        self.occluded = false;
         let acquired = Instant::now();
         let view = tex.texture.create_view(&Default::default());
         gpu.renderer.draw_scene(&frame, &keys, Some(layout), &view);
@@ -535,6 +631,9 @@ impl App {
                         let _ = w.set_cursor_hittest(false);
                     }
                 }
+                if self.cfg.visible {
+                    self.request_redraw();
+                }
                 self.save();
             }
             TrayAction::ToggleCalm => {
@@ -543,6 +642,7 @@ impl App {
                 self.save();
             }
             TrayAction::ToggleKeyEcho => self.set_key_echo(!self.cfg.key_echo),
+            TrayAction::ToggleTypingStats => self.set_typing_stats(!self.cfg.typing_stats),
             TrayAction::ToggleBreathing => {
                 self.cfg.breathing = !self.cfg.breathing;
                 self.anim.breathing = self.cfg.breathing;
@@ -571,9 +671,19 @@ impl App {
                     log::warn!("로그인 항목 변경 실패: {e}");
                 }
             }
+            TrayAction::OpenCharactersFolder => {
+                // 처음이면 빈 폴더를 만들어서 연다
+                if let Some(dir) = Manifest::user_characters_dir() {
+                    match std::fs::create_dir_all(&dir) {
+                        Ok(()) => mac::open_folder(&dir),
+                        Err(e) => log::warn!("캐릭터 폴더 {} 를 만들지 못함: {e}", dir.display()),
+                    }
+                }
+            }
             TrayAction::OpenPermissionSettings => mac::open_input_monitoring_settings(),
             TrayAction::Quit => {
                 self.save();
+                self.save_stats();
                 el.exit();
             }
         }
@@ -700,6 +810,10 @@ impl App {
             if let Some(app) = self.prev_app.take() {
                 mac::activate(&app);
             }
+            // 틀을 끄면서 클릭 받기를 껐으므로, 권한 안내문이 떠 있으면 다시 켠다
+            if self.notice {
+                self.apply_notice();
+            }
         }
         if let Some(g) = &mut self.gpu {
             g.renderer.set_crop(on.then_some(w.scale_factor() as f32));
@@ -782,8 +896,13 @@ impl App {
 
     fn schedule(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
-        self.redraw_at = [self.anim.next_redraw(now), if self.cfg.key_echo { self.keys.next_redraw(now) } else { None }].into_iter().flatten().min();
-        let wake = [self.pet.next_deadline(now), self.redraw_at, self.next_tap_retry, self.settle_at, self.app_check_at].into_iter().flatten().min();
+        // 가려진 동안에는 그리려고 깨어나지 않는다
+        self.redraw_at = if self.occluded {
+            None
+        } else {
+            [self.anim.next_redraw(now), if self.cfg.key_echo { self.keys.next_redraw(now) } else { None }].into_iter().flatten().min()
+        };
+        let wake = [self.pet.next_deadline(now), self.redraw_at, self.next_tap_retry, self.settle_at, self.app_check_at, self.stats_label_at, self.stats_save_at].into_iter().flatten().min();
         el.set_control_flow(match wake {
             Some(t) => ControlFlow::WaitUntil(t),
             None => ControlFlow::Wait,
@@ -816,6 +935,7 @@ impl ApplicationHandler<AppEvent> for App {
                 Ok(t) => self.tray = Some(t),
                 Err(e) => log::warn!("메뉴바 아이콘 생성 실패: {e}"),
             }
+            self.show_stats();
             if !input::has_listen_permission() {
                 log::warn!("입력 모니터링 권한 없음. 권한 요청");
                 input::request_listen_permission();
@@ -844,6 +964,12 @@ impl ApplicationHandler<AppEvent> for App {
             if self.app_check_at.is_some_and(|t| t <= now) {
                 self.check_app(now);
             }
+            if self.stats_label_at.is_some_and(|t| t <= now) {
+                self.show_stats();
+            }
+            if self.stats_save_at.is_some_and(|t| t <= now) {
+                self.save_stats();
+            }
         }
     }
 
@@ -854,6 +980,12 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Input(i, at) => {
                 trace::event(at, "input", || serde_json::json!({ "input": i }));
                 self.pet.on_input(i, at);
+                // 타이핑 통계: 횟수만 센다. 메뉴 글자와 파일은 조금 뒤에 모아서 고친다
+                if self.cfg.typing_stats && self.stats.on_input(i, &stats::today(), at) {
+                    let now = Instant::now();
+                    self.stats_label_at.get_or_insert(now + Duration::from_secs(1));
+                    self.stats_save_at.get_or_insert(now + Duration::from_secs(60));
+                }
                 // 크기 조절 중: Enter 완료, Esc 취소
                 if let (Input::Key(code), true) = (i, self.crop.is_some()) {
                     match code {
@@ -884,9 +1016,14 @@ impl ApplicationHandler<AppEvent> for App {
         match event {
             WindowEvent::CloseRequested => {
                 self.save();
+                self.save_stats();
                 el.exit();
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Occluded(false) => {
+                self.occluded = false;
+                self.request_redraw();
+            }
             WindowEvent::Resized(size) => {
                 // 우리가 바꾼 게 아닌데 크기가 달라졌으면 (창 관리 앱 등) 원래 크기로 되돌린다
                 if let Some(w) = &self.window {
@@ -908,6 +1045,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 // 배율이 바뀌면 Resized 가 뒤따라 오고, 그때 텍스처를 새 픽셀 크기로 다시 만든다
+                if self.notice {
+                    self.apply_notice();
+                }
                 self.request_redraw();
             }
             WindowEvent::Moved(pos) => {
@@ -939,6 +1079,12 @@ impl ApplicationHandler<AppEvent> for App {
                     c.grab = None;
                 }
                 self.save();
+            }
+            // 권한 안내문을 누르면 입력 모니터링 설정을 열고 안내문은 닫는다
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if self.notice => {
+                mac::open_input_monitoring_settings();
+                self.notice_dismissed = true;
+                self.set_notice(false);
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if self.hover => {
                 // 책상 소품을 누르면 소품이 반응하고 캐릭터가 알아챈다 (끌기 대신)
@@ -1197,7 +1343,14 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // --login-item on|off: 로그인 시 자동 실행 켜기/끄기 (메뉴와 같은 동작, .app 번들에서만 켤 수 있음)
     if let Some(i) = args.iter().position(|a| a == "--login-item") {
-        let on = args.get(i + 1).map(String::as_str) == Some("on");
+        let on = match args.get(i + 1).map(String::as_str) {
+            Some("on") => true,
+            Some("off") => false,
+            _ => {
+                eprintln!("--login-item on|off");
+                std::process::exit(2);
+            }
+        };
         match mac::set_login_item(on) {
             Ok(()) => println!("로그인 항목: {}", if mac::login_item_enabled() { "켜짐" } else { "꺼짐" }),
             Err(e) => {
@@ -1219,6 +1372,12 @@ fn main() {
     }
 
     trace::init(Instant::now());
+    // 로그인 항목을 켠 뒤에 앱을 옮겼으면 새 경로로 고쳐 쓴다
+    match mac::repair_login_item() {
+        Ok(true) => log::info!("로그인 항목이 가리키던 앱이 없어서 지금 경로로 고침"),
+        Ok(false) => {}
+        Err(e) => log::warn!("로그인 항목 고치기 실패: {e}"),
+    }
     let cfg = Config::load();
     // 설정의 캐릭터 폴더가 없어졌으면 기본 캐릭터로
     let manifest = Manifest::load(cfg.character.as_deref())
