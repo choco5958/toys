@@ -20,6 +20,8 @@ pub enum TrayAction {
     Character(usize),
     /// `Tray::jobs` 의 순번 (책상 장비).
     Job(usize),
+    /// 맨 앞 앱에 따라 직군 자동 전환 켜기/끄기.
+    ToggleAutoJob,
     /// 사용자 캐릭터 폴더를 Finder 로 연다.
     OpenCharactersFolder,
     ToggleLoginItem,
@@ -46,6 +48,7 @@ pub struct Tray {
     characters: Vec<(String, CheckMenuItem)>,
     /// (직군 id, 메뉴 항목)
     jobs: Vec<(String, CheckMenuItem)>,
+    auto_job: CheckMenuItem,
     warning: MenuItem,
     warning_shown: bool,
     ids: Vec<(tray_icon::menu::MenuId, TrayAction)>,
@@ -109,6 +112,9 @@ impl Tray {
         let open_chars = MenuItem::new("캐릭터 폴더 열기 (추가한 뒤 다시 실행)", true, None);
         char_menu.append_items(&[&PredefinedMenuItem::separator(), &open_chars]).map_err(|e| e.to_string())?;
         let job_menu = Submenu::new("직군 (책상 장비)", !jobs.is_empty());
+        // 켜면 맨 앞 앱에 맞는 직군을 쓰고, 대응이 없는 앱에서는 아래에서 고른 직군을 쓴다
+        let auto_job = CheckMenuItem::new("앱에 따라 자동", true, cfg.auto_job, None);
+        job_menu.append_items(&[&auto_job, &PredefinedMenuItem::separator()]).map_err(|e| e.to_string())?;
         let mut job_items = Vec::new();
         for (id, title) in jobs {
             let item = CheckMenuItem::new(title, true, cfg.job.as_deref() == Some(id.as_str()), None);
@@ -144,6 +150,7 @@ impl Tray {
             (typing_stats.id().clone(), TrayAction::ToggleTypingStats),
             (resize.id().clone(), TrayAction::ToggleResize),
             (login.id().clone(), TrayAction::ToggleLoginItem),
+            (auto_job.id().clone(), TrayAction::ToggleAutoJob),
             (open_chars.id().clone(), TrayAction::OpenCharactersFolder),
             (warning.id().clone(), TrayAction::OpenPermissionSettings),
             (quit.id().clone(), TrayAction::Quit),
@@ -167,7 +174,7 @@ impl Tray {
             .with_tooltip("typing-pet")
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { _icon: icon, menu, visible, breathing, calm, key_echo, typing_stats, stats, stats_sep, stats_shown: false, login, resize, characters: chars, jobs: job_items, warning, warning_shown: false, ids })
+        Ok(Self { _icon: icon, menu, visible, breathing, calm, key_echo, typing_stats, stats, stats_sep, stats_shown: false, login, resize, characters: chars, jobs: job_items, auto_job, warning, warning_shown: false, ids })
     }
 
     /// 순번 -> 캐릭터 폴더 이름.
@@ -196,6 +203,7 @@ impl Tray {
         for (id, item) in &self.jobs {
             item.set_checked(cfg.job.as_deref() == Some(id.as_str()));
         }
+        self.auto_job.set_checked(cfg.auto_job);
         self.login.set_checked(crate::mac::login_item_enabled());
         self.login.set_enabled(crate::mac::login_item_enabled() || crate::mac::login_item_bundle().is_some());
         self.resize.set_checked(resizing);
