@@ -24,6 +24,14 @@ export interface Strategy {
   runs: number;
 }
 
+export const SEARCH_CHANNELS = ['naver_blog', 'youtube'] as const;
+export type SearchChannel = (typeof SEARCH_CHANNELS)[number];
+
+export interface Search {
+  channel: SearchChannel;
+  query: string;
+}
+
 export interface Yield {
   found: number;
   passed: number;
@@ -77,8 +85,31 @@ export class Learning {
     return this.all('SELECT 1 FROM feed_items WHERE url = ?', url).length > 0;
   }
 
-  markSeen(url: string, feedUrl: string): void {
-    this.run('INSERT OR IGNORE INTO feed_items (url, feed_url, seen_at) VALUES (?, ?, ?)', url, feedUrl, this.now().toISOString());
+  markSeen(url: string, feedUrl: string, outcome: string): void {
+    this.run('INSERT OR IGNORE INTO feed_items (url, feed_url, seen_at, outcome) VALUES (?, ?, ?, ?)', url, feedUrl, this.now().toISOString(), outcome);
+  }
+
+  droppedSince(since: Date): { outcome: string; n: number }[] {
+    return this.all(
+      "SELECT outcome, COUNT(*) AS n FROM feed_items WHERE outcome IS NOT NULL AND outcome <> 'candidate' AND seen_at >= ? GROUP BY outcome ORDER BY n DESC",
+      since.toISOString(),
+    );
+  }
+
+  addSearch(channel: SearchChannel, query: string, origin: Origin): void {
+    this.run('INSERT OR IGNORE INTO searches (channel, query, origin, created_at) VALUES (?, ?, ?, ?)', channel, query, origin, this.now().toISOString());
+  }
+
+  searches(): Search[] {
+    return this.all('SELECT channel, query FROM searches ORDER BY channel, query');
+  }
+
+  nextSearches(channel: SearchChannel, limit: number): Search[] {
+    return this.all('SELECT channel, query FROM searches WHERE channel = ? ORDER BY run_at IS NOT NULL, run_at, rowid LIMIT ?', channel, limit);
+  }
+
+  markSearched(channel: SearchChannel, query: string): void {
+    this.run('UPDATE searches SET runs = runs + 1, run_at = ? WHERE channel = ? AND query = ?', this.now().toISOString(), channel, query);
   }
 
   seenFrom(source: string, limit: number): string[] {
@@ -102,14 +133,6 @@ export class Learning {
 
   undoRun(key: string): void {
     this.run('UPDATE strategies SET runs = MAX(0, runs - 1), run_at = NULL WHERE key = ?', key);
-  }
-
-  rewriteStrategy(key: string, scope: string): void {
-    this.run('UPDATE strategies SET scope = ? WHERE key = ?', scope, key);
-  }
-
-  retireStrategy(key: string): void {
-    this.run("UPDATE strategies SET status = 'retired' WHERE key = ?", key);
   }
 
   yieldOf(source: string): Yield {

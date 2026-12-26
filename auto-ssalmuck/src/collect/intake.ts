@@ -1,8 +1,10 @@
 import type { Context } from '../context.ts';
 import { parseDeadline } from '../shared/time.ts';
 import { canonicalize, chooseCanonical } from '../shared/url.ts';
+import { isYoutube, watchUrl } from '../shared/youtube.ts';
 import type { Candidate } from '../types.ts';
 import { prefilter } from '../verify/rules.ts';
+import { followRelay } from './relay.ts';
 
 export interface IntakeResult {
   added: number;
@@ -24,7 +26,12 @@ function webUrl(value: string | null): string | null {
 
 export async function intake(ctx: Context, source: string, candidates: Candidate[]): Promise<IntakeResult> {
   const result: IntakeResult = { added: 0, duplicate: 0, rejected: 0 };
-  for (const candidate of candidates) {
+  for (const found of candidates) {
+    const candidate = await followRelay(ctx, found);
+    if (!candidate) {
+      result.rejected++;
+      continue;
+    }
     const official = webUrl(candidate.officialUrl);
     const title = clean(candidate.title, 150);
     if (!official || !title) {
@@ -33,8 +40,8 @@ export async function intake(ctx: Context, source: string, candidates: Candidate
     }
     const deadline = parseDeadline(candidate.deadline);
     let reason = prefilter(candidate, deadline, ctx.now(), ctx.settings.minHoursLeft);
-    let canonicalUrl = official;
-    if (!reason) {
+    let canonicalUrl = isYoutube(official) ? canonicalize(watchUrl(official)) : official;
+    if (!reason && !isYoutube(official)) {
       const probed = await ctx.probe(official);
       if ('reason' in probed) reason = probed.reason;
       else canonicalUrl = chooseCanonical(official, probed.finalUrl);

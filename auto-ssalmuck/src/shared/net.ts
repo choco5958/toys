@@ -117,7 +117,7 @@ export const visitOnce: Visit = visitWith(false);
 export const visitAndRead: Visit = visitWith(true);
 
 export type ProbeResult =
-  | { kind: 'open' | 'uncertain'; finalUrl: string; body?: string }
+  | { kind: 'open' | 'uncertain'; finalUrl: string; body?: string; limited?: boolean }
   | { kind: 'dead' | 'blocked'; reason: string };
 
 export type Probe = (url: string) => Promise<ProbeResult>;
@@ -133,6 +133,17 @@ async function visitWithRetry(visit: Visit, url: URL, waits: number[]): Promise<
       await new Promise((r) => setTimeout(r, wait));
     }
   }
+}
+
+export function createPacer(gapMs: number): (read: Probe) => Probe {
+  const nextAt = new Map<string, number>();
+  return (read) => async (url) => {
+    const host = URL.canParse(url) ? new URL(url).hostname : '';
+    const start = Math.max(Date.now(), nextAt.get(host) ?? 0);
+    nextAt.set(host, start + gapMs);
+    await new Promise((done) => setTimeout(done, start - Date.now()));
+    return read(url);
+  };
 }
 
 export function createProbe(visit: Visit = visitOnce, waits: number[] = [2_000, 5_000]): Probe {
@@ -162,6 +173,7 @@ export function createProbe(visit: Visit = visitOnce, waits: number[] = [2_000, 
         } catch {
           return { kind: 'uncertain', finalUrl: current.href };
         }
+        if (current.hostname === 'www.google.com' && current.pathname.startsWith('/sorry')) return { kind: 'uncertain', finalUrl: input, limited: true };
         continue;
       }
       if (step.status === 404 || step.status === 410) return { kind: 'dead', reason: `HTTP ${step.status}` };

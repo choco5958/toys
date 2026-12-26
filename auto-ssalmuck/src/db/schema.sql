@@ -71,7 +71,18 @@ CREATE TABLE IF NOT EXISTS feeds (
 CREATE TABLE IF NOT EXISTS feed_items (
   url TEXT PRIMARY KEY,
   feed_url TEXT NOT NULL,
-  seen_at TEXT NOT NULL
+  seen_at TEXT NOT NULL,
+  outcome TEXT
+);
+
+CREATE TABLE IF NOT EXISTS searches (
+  channel TEXT NOT NULL,
+  query TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  runs INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  run_at TEXT,
+  PRIMARY KEY (channel, query)
 );
 
 CREATE TABLE IF NOT EXISTS strategies (

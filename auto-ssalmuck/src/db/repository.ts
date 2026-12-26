@@ -78,6 +78,7 @@ export class Store {
     this.db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
     const columns = this.all<{ name: string }>('PRAGMA table_info(events)');
     if (!columns.some((c) => c.name === 'video_required')) this.db.exec('ALTER TABLE events ADD COLUMN video_required INTEGER NOT NULL DEFAULT 0');
+    if (!this.all<{ name: string }>('PRAGMA table_info(feed_items)').some((c) => c.name === 'outcome')) this.db.exec('ALTER TABLE feed_items ADD COLUMN outcome TEXT');
     for (const name of ['worker', 'official_source', 'entry_url']) {
       if (!columns.some((c) => c.name === name)) this.db.exec(`ALTER TABLE events ADD COLUMN ${name} TEXT`);
     }

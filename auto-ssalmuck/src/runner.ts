@@ -1,5 +1,6 @@
 import { collect, collectMuse } from './collect/index.ts';
 import { scan } from './collect/scan.ts';
+import { search } from './collect/search.ts';
 import { reportProblem, type Context } from './context.ts';
 import { publish } from './dispatch/publisher.ts';
 import { sync } from './dispatch/result-sync.ts';
@@ -28,12 +29,12 @@ async function drain(ctx: Context): Promise<void> {
 const verifyAll = async (ctx: Context): Promise<void> => void (await verify(ctx, ctx.settings.verifyPerRun));
 
 const STEPS = {
-  sync, muse: collectMuse, scan, collect, learn, radar, share, naver, verify: verifyAll, publish, surveys: requestSurveys, drain, health, report, inventory: postInventory, talk, meet,
+  sync, muse: collectMuse, scan, search, collect, learn, radar, share, naver, verify: verifyAll, publish, surveys: requestSurveys, drain, health, report, inventory: postInventory, talk, meet,
 };
 export type Step = keyof typeof STEPS;
 
 export const ROUTINES: Record<string, readonly Step[]> = {
-  gather: ['scan', 'collect'],
+  gather: ['scan', 'search', 'collect'],
   process: ['sync', 'surveys', 'drain', 'health'],
   learn: ['learn', 'radar', 'share'],
   night: ['report', 'inventory', 'meet'],
@@ -45,6 +46,7 @@ const STEP_LABEL: Record<Step, string> = {
   sync: '결과 반영',
   muse: '뮤즈 후보 읽기',
   scan: '소스 읽기',
+  search: '최신글 검색',
   collect: '후보 수집',
   learn: '자기개선',
   radar: '돈벌이 소식',
@@ -62,7 +64,7 @@ const STEP_LABEL: Record<Step, string> = {
 };
 
 const LANES: Record<string, string> = {
-  gather: 'gather', muse: 'gather', scan: 'gather', collect: 'gather',
+  gather: 'gather', muse: 'gather', scan: 'gather', search: 'gather', collect: 'gather',
   process: 'process', sync: 'process', verify: 'process', publish: 'process', surveys: 'process', drain: 'process', health: 'process',
   learn: 'learn', radar: 'learn', share: 'learn',
   naver: 'naver', 'naver-login': 'naver',

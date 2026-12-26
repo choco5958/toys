@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { SEARCH_CHANNELS } from './db/learning.ts';
 import { TASKS } from './shared/ai.ts';
 import { WORKERS, type Worker } from './types.ts';
 
@@ -30,6 +31,11 @@ const settingsSchema = z.object({
   naverPerDay: z.number().int().min(0),
   feedItemsPerRun: z.number().int().min(1),
   maxStrategies: z.number().int().min(1),
+  maxSearches: z.number().int().min(1),
+  searchesPerRun: z.object({ naver_blog: z.number().int().min(0), youtube: z.number().int().min(0) }),
+  searchPagesPerRun: z.number().int().min(1),
+  searches: z.array(z.object({ channel: z.enum(SEARCH_CHANNELS), query: z.string().min(2) })),
+  relayHosts: z.record(z.string(), z.string()),
   maxFeeds: z.number().int().min(1),
   lensesPerRun: z.number().int().min(1),
   lenses: z.array(z.string().min(1)).min(1),

@@ -59,6 +59,10 @@ export function isFormUrl(url: URL): boolean {
   return FORM_HOSTS.test(url.hostname) || (url.hostname === 'docs.google.com' && url.pathname.startsWith('/forms/'));
 }
 
+const ENTRY_PLATFORMS = /(^|\.)(gleam\.io|sweepwidget\.com|kingsumo\.com|wn\.nr|viralsweep\.com|woorise\.com|rafflecopter\.com)$/;
+
+export const isEntryPlatform = (url: URL): boolean => ENTRY_PLATFORMS.test(url.hostname);
+
 function entryLinksOf(html: string, base: string): string[] {
   const links = [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/gi)].flatMap((m) => {
     const tag = m[0].slice(0, m[0].indexOf('>') + 1);

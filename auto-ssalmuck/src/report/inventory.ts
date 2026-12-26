@@ -1,8 +1,10 @@
 import type { Context } from '../context.ts';
-import type { Yield } from '../db/learning.ts';
+import { SEARCH_CHANNELS, type SearchChannel, type Yield } from '../db/learning.ts';
 import { escapeText } from '../shared/slack.ts';
+import { days } from '../shared/time.ts';
 
 const MAX_CHARS = 3_500;
+const SEARCH_LABEL: Record<SearchChannel, string> = { naver_blog: '네이버 블로그', youtube: '유튜브' };
 
 interface Row {
   text: string;
@@ -25,11 +27,15 @@ export function inventory(ctx: Context): { summary: string; sections: string[][]
     text: `${added(f.origin)}<${escapeText(f.url).replaceAll('|', '%7C')}|${escapeText(f.name)}>`,
     result: learning.yieldOf(`feed:${f.url}`),
   }));
+  const searchRows = SEARCH_CHANNELS.map((channel) => ({ text: SEARCH_LABEL[channel], result: learning.yieldOf(`search:${channel}`) }));
+  const dropped = learning.droppedSince(new Date(ctx.now().getTime() - days(1)));
   return {
     summary: `*탐색 현황* 전략 ${strategies.length} / 소스 ${feeds.length} / 스스로 추가 ${learned}`,
     sections: [
       ['*전략* 발견/통과/응모', ...strategyRows.sort(byResult).map(line)],
+      ['*최신글 검색* 발견/통과/응모', ...searchRows.map(line)],
       ['*소스* 발견/통과/응모', ...feedRows.sort(byResult).map(line)],
+      ['*하루 동안 후보로 넣지 않은 글*', ...dropped.map(({ outcome, n }) => `${outcome} ${n}`)],
     ],
   };
 }

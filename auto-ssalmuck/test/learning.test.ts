@@ -11,7 +11,7 @@ import { radar } from '../src/radar/index.ts';
 import { harness, IDS, seed, type Harness } from './helpers.ts';
 
 const now = new Date('2026-12-22T03:00:00Z');
-const plan = (over: Partial<Plan>): Plan => ({ feeds: [], strategies: [], rewrites: [], retire: [], ...over });
+const plan = (over: Partial<Plan>): Plan => ({ feeds: [], strategies: [], searches: [], ...over });
 
 function serve(h: Harness, pages: Record<string, string>): void {
   h.ctx.readPage = async (url) => {
@@ -59,10 +59,9 @@ test('소스를 읽어 공식 링크를 후보로 넣고 같은 글은 다시 �
   assert.equal(h.store.foundBySource(new Date(0))[0]!.n, 5);
 });
 
-test('자기개선은 시험을 통과한 소스만 등록하고 전략을 추가하고 고친다', async () => {
+test('자기개선은 시험을 통과한 소스만 등록하고 전략과 검색어를 추가한다', async () => {
   const h = harness();
   serve(h, { 'https://new.test/': listing(8), 'https://empty.test/': '<p>없음</p>' });
-  const [first] = nextScouts(h.ctx);
   const scope = '도서관과 박물관 이벤트 게시판을 지역별로 검색해 온라인 참여 이벤트를 찾는다';
   const result = await applyPlan(h.ctx, plan({
     feeds: [
@@ -71,23 +70,23 @@ test('자기개선은 시험을 통과한 소스만 등록하고 전략을 추�
       { url: 'http://plain.test/', name: '암호화 없음', kind: 'aggregator' },
     ],
     strategies: [{ name: '도서관', engine: 'codex', scope }],
-    rewrites: [{ key: first!.key, scope }],
+    searches: [{ channel: 'youtube', query: '  도서관   댓글 이벤트 ' }, { channel: 'youtube', query: '도서관 댓글 이벤트' }],
   }));
   assert.deepEqual(result.feeds, ['새 모음(8)']);
   assert.deepEqual(result.strategies, ['도서관']);
-  assert.deepEqual(result.rewritten, [first!.name]);
+  assert.deepEqual(result.searches, ['도서관 댓글 이벤트']);
   assert.equal(h.store.learning.feeds().find((f) => f.url === 'https://empty.test/')!.status, 'unusable');
 });
 
-test('성과가 있거나 덜 시험한 전략은 버리지 않는다', async () => {
+test('오래 쉰 전략과 무작위 전략을 섞고 성과가 없어도 버리지 않는다', () => {
   const h = harness();
-  const [scout] = nextScouts(h.ctx);
-  assert.deepEqual((await applyPlan(h.ctx, plan({ retire: [scout!.key] }))).retired, []);
-  h.store.learning.markRun(scout!.key);
-  h.store.learning.markRun(scout!.key);
-  assert.deepEqual((await applyPlan(h.ctx, plan({ retire: [scout!.key] }))).retired, [scout!.name]);
-  assert.ok(!h.store.learning.activeStrategies().some((s) => s.key === scout!.key));
-  assert.equal(seed(h, 1), 'EVT-000001');
+  h.ctx.settings.scoutsPerRun = 10;
+  const before = h.ctx.settings.scouts.length;
+  const first = nextScouts(h.ctx).map((s) => s.key);
+  assert.equal(new Set(first).size, 10);
+  assert.deepEqual(first.slice(0, 5), h.ctx.settings.scouts.slice(0, 5).map((s) => s.key));
+  for (let i = 0; i < 20; i++) nextScouts(h.ctx);
+  assert.equal(h.store.learning.activeStrategies().length, before);
 });
 
 test('돈벌이 소식은 새 것만 한 번 올린다', async () => {
@@ -113,14 +112,12 @@ test('탐색 현황은 한 글로 올리고 목록은 스레드에 나눠 붙인
 test('스스로 바꾼 내용을 슬랙에서 복사해 설정에 합치면 서버와 같아진다', async () => {
   const h = harness();
   serve(h, { 'https://new.test/': listing(8) });
-  const [first, second] = nextScouts(h.ctx);
+  nextScouts(h.ctx);
   await share(h.ctx);
   assert.equal(h.slack.messages(IDS.talk).length, 0);
-  for (let i = 0; i < 3; i++) h.store.learning.markRun(second!.key);
   await applyPlan(h.ctx, plan({
     feeds: [{ url: 'https://new.test/', name: '새 모음', kind: 'aggregator' }],
-    rewrites: [{ key: first!.key, scope: '새로 고쳐 쓴 <탐색> & 전략 설명으로 충분히 긴 문장' }],
-    retire: [second!.key],
+    strategies: [{ name: '새 전략', engine: 'codex', scope: '새로 추가한 <탐색> & 전략 설명으로 충분히 긴 문장' }],
   }));
   await share(h.ctx);
   await share(h.ctx);
@@ -129,7 +126,7 @@ test('스스로 바꾼 내용을 슬랙에서 복사해 설정에 합치면 서�
   const copied = pasted.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
   const merged = applyChanges(h.ctx.settings, parseChanges(copied));
   assert.deepEqual(changesBetween(merged, currentSources(h.store.learning)), []);
-  assert.equal(merged.scouts.some((s) => s.key === second!.key), false);
+  assert.ok(merged.scouts.some((s) => s.name === '새 전략'));
 });
 
 test('기간으로 적힌 마감일은 끝나는 날을 읽는다', () => {

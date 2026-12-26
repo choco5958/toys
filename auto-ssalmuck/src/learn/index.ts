@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { seedStrategies } from '../collect/research.ts';
 import { readEntries, seedFeeds } from '../collect/scan.ts';
+import { seedSearches } from '../collect/search.ts';
 import { reportProblem, type Context } from '../context.ts';
-import type { Yield } from '../db/learning.ts';
+import { SEARCH_CHANNELS } from '../db/learning.ts';
 import { renderPrompt } from '../prompts.ts';
 import { escapeText } from '../shared/slack.ts';
 import { kstDateTime } from '../shared/time.ts';
@@ -11,42 +12,33 @@ import { canonicalize } from '../shared/url.ts';
 
 const LENS_CURSOR = 'lens_cursor';
 const MIN_ENTRIES = 3;
-const MIN_RUNS_TO_JUDGE = 3;
 
 export const planSchema = z.object({
   feeds: z.array(z.object({ url: z.string(), name: z.string(), kind: z.enum(['aggregator', 'official']) })),
   strategies: z.array(z.object({ name: z.string(), engine: z.enum(['codex', 'claude']), scope: z.string() })),
-  rewrites: z.array(z.object({ key: z.string(), scope: z.string() })),
-  retire: z.array(z.string()),
+  searches: z.array(z.object({ channel: z.enum(SEARCH_CHANNELS), query: z.string() })),
 });
 export type Plan = z.infer<typeof planSchema>;
 
 export interface Improvement {
   feeds: string[];
   strategies: string[];
-  rewritten: string[];
-  retired: string[];
+  searches: string[];
 }
-
-const isBarren = (runs: number, result: Yield): boolean => runs >= MIN_RUNS_TO_JUDGE && result.passed === 0;
 
 export async function applyPlan(ctx: Context, plan: Plan): Promise<Improvement> {
   const { learning } = ctx.store;
-  const done: Improvement = { feeds: [], strategies: [], rewritten: [], retired: [] };
+  const done: Improvement = { feeds: [], strategies: [], searches: [] };
   const active = new Map(learning.activeStrategies().map((s) => [s.key, s]));
 
-  for (const key of plan.retire) {
-    const strategy = active.get(key);
-    if (!strategy || !isBarren(strategy.runs, learning.yieldOf(key))) continue;
-    learning.retireStrategy(key);
-    active.delete(key);
-    done.retired.push(strategy.name);
-  }
-  for (const { key, scope } of plan.rewrites) {
-    const strategy = active.get(key);
-    if (!strategy || strategy.runs === 0 || scope.trim().length < 20) continue;
-    learning.rewriteStrategy(key, scope.trim().slice(0, 600));
-    done.rewritten.push(strategy.name);
+  const queries = new Set(learning.searches().map((s) => `${s.channel}|${s.query}`));
+  for (const { channel, query } of plan.searches) {
+    const text = query.replace(/\s+/g, ' ').trim();
+    const key = `${channel}|${text}`;
+    if (text.length < 2 || text.length > 60 || queries.has(key) || queries.size >= ctx.settings.maxSearches) continue;
+    learning.addSearch(channel, text, 'learned');
+    queries.add(key);
+    done.searches.push(text);
   }
   for (const { name, engine, scope } of plan.strategies) {
     const key = `learned:${createHash('sha256').update(name.replace(/\s+/g, '').toLowerCase()).digest('hex').slice(0, 10)}`;
@@ -70,7 +62,7 @@ export async function applyPlan(ctx: Context, plan: Plan): Promise<Improvement> 
     known.add(url);
     let count = 0;
     try {
-      count = (await readEntries(ctx, { url, include: null })).length;
+      count = ((await readEntries(ctx, { url, include: null })) ?? []).length;
     } catch (err) {
       ctx.log(`${url} 시험 실패: ${err instanceof Error ? err.message : err}`);
     }
@@ -92,6 +84,7 @@ function nextLenses(ctx: Context): string[] {
 export async function learn(ctx: Context): Promise<void> {
   seedFeeds(ctx);
   seedStrategies(ctx);
+  seedSearches(ctx);
   const { learning } = ctx.store;
   const feeds = learning.feeds();
   for (const feed of feeds) {
@@ -100,7 +93,7 @@ export async function learn(ctx: Context): Promise<void> {
       if (result.found >= 20 && result.passed === 0) learning.retireFeed(feed.url);
     }
   }
-  const total: Improvement = { feeds: [], strategies: [], rewritten: [], retired: [] };
+  const total: Improvement = { feeds: [], strategies: [], searches: [] };
   const plans = await Promise.allSettled(
     nextLenses(ctx).map((lens, i) =>
       ctx.ask({
@@ -110,9 +103,8 @@ export async function learn(ctx: Context): Promise<void> {
           NOW: kstDateTime(ctx.now()),
           LENS: lens,
           FEEDS: JSON.stringify(feeds.map((f) => ({ url: f.url, name: f.name, status: f.status, ...learning.yieldOf(`feed:${f.url}`) }))),
-          STRATEGIES: JSON.stringify(
-            learning.activeStrategies().map((s) => ({ key: s.key, name: s.name, scope: s.scope, runs: s.runs, ...learning.yieldOf(s.key) })),
-          ),
+          STRATEGIES: JSON.stringify(learning.activeStrategies().map((s) => s.name)),
+          SEARCHES: JSON.stringify(learning.searches().map((s) => `${s.channel}: ${s.query}`)),
           HOSTS: JSON.stringify(learning.frequentSourceHosts(40)),
           REJECTIONS: JSON.stringify(learning.rejectionReasons(15)),
         }),
@@ -128,10 +120,10 @@ export async function learn(ctx: Context): Promise<void> {
       continue;
     }
     const done = await applyPlan(ctx, plan.value);
-    for (const key of ['feeds', 'strategies', 'rewritten', 'retired'] as const) total[key].push(...done[key]);
+    for (const key of ['feeds', 'strategies', 'searches'] as const) total[key].push(...done[key]);
   }
   const lines = [
-    ['새 소스', total.feeds], ['새 전략', total.strategies], ['고친 전략', total.rewritten], ['버린 전략', total.retired],
+    ['새 소스', total.feeds], ['새 전략', total.strategies], ['새 검색어', total.searches],
   ] as const;
   const text = lines.filter(([, items]) => items.length > 0).map(([label, items]) => `${label} ${items.length}: ${escapeText(items.join(', ')).slice(0, 300)}`);
   ctx.log(text.join(' | ') || '이번에는 바꾼 것 없음');

@@ -1,32 +1,29 @@
 import { reportProblem, type Context } from '../context.ts';
 import type { Feed } from '../db/learning.ts';
-import { parseDeadline } from '../shared/time.ts';
+import { kstDateTime, parseDeadline } from '../shared/time.ts';
 import { UNKNOWN, type Candidate } from '../types.ts';
-import { isFormUrl, textOf } from '../verify/page.ts';
-import { anchors, entriesOf, guessDeadline, isNoise, sameSite, worthChecking, type Entry } from './entries.ts';
+import { textOf } from '../verify/page.ts';
+import { anchors, entriesOf, guessDeadline, worthChecking, type Entry } from './entries.ts';
 import { intake } from './intake.ts';
+import { originalLink, titleOf } from './relay.ts';
 
-const OFFICIAL_LABEL = /응모|참여|신청|공식|원문|이벤트\s*페이지|바로\s*가기|자세히|enter|official|visit/i;
 const REDIRECT_PATH = /^\/(go|out|link|redirect)\//i;
 const MAX_EMPTY_SCANS = 6;
+
+type Dropped = '제외 단어' | '마감 지남' | '열리지 않음' | '외부 링크 없음';
 
 export function seedFeeds(ctx: Context): void {
   for (const feed of ctx.settings.feeds) ctx.store.learning.addFeed({ ...feed, origin: 'seed', status: 'active' });
 }
 
-function titleOf(html: string, fallback: string): string {
-  const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1];
-  const meta = /<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i.exec(html)?.[1];
-  const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  return [heading, meta, title].map((t) => textOf(t ?? '')).find((t) => t.length >= 6) ?? fallback;
-}
-
-const cleanTitle = (title: string): string =>
-  title
+function cleanTitle(title: string): string {
+  const base = title
     .replace(/^\d+(?:위|\.)\s+/, '')
     .replace(/^\[[^\]]*마감\]\s*/, '')
-    .replace(/\s*\|\s*경품:.*$/, '')
-    .replace(/\s+D-\d+.*$/, '');
+    .replace(/\s*\|\s*경품:.*$/, '');
+  const short = base.replace(/\s+D-\d+.*$/, '');
+  return short.length >= 6 ? short : base;
+}
 
 function candidateFrom(entry: Entry, feed: Feed, officialUrl: string, title: string, deadline: string | null): Candidate {
   return {
@@ -35,50 +32,63 @@ function candidateFrom(entry: Entry, feed: Feed, officialUrl: string, title: str
   };
 }
 
-async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Candidate | null> {
+async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Candidate | Dropped> {
   const listed = guessDeadline(entry.text, ctx.now());
   const listedDate = parseDeadline(listed);
-  if (!worthChecking(entry.text) || (listedDate && listedDate <= ctx.now())) return null;
+  if (!worthChecking(entry.text)) return '제외 단어';
+  if (listedDate && listedDate <= ctx.now()) return '마감 지남';
   if (entry.direct) return candidateFrom(entry, feed, entry.url, entry.text, listed);
   const page = await ctx.readPage(entry.url);
-  if ('reason' in page) return null;
+  if ('reason' in page) return '열리지 않음';
   if (!page.body) throw new Error('본문을 읽지 못함');
   const title = titleOf(page.body, entry.text);
-  if (!worthChecking(title)) return null;
+  if (!worthChecking(title)) return '제외 단어';
   const deadline = listed ?? guessDeadline(textOf(page.body), ctx.now());
   const closing = parseDeadline(deadline);
-  if (closing && closing <= ctx.now()) return null;
-  if (feed.kind === 'official') return candidateFrom(entry, feed, entry.url, title, deadline);
-  const home = new URL(entry.url);
-  const outside = anchors(page.body, entry.url).filter((a) => !sameSite(a.url, home) && !isNoise(a.url));
-  const target = outside.find((a) => isFormUrl(a.url)) ?? outside.find((a) => OFFICIAL_LABEL.test(a.text));
+  if (closing && closing <= ctx.now()) return '마감 지남';
+  if (feed.kind === 'official') return candidateFrom(entry, feed, entry.url, entry.text, deadline);
+  const target = originalLink(page.body, entry.url);
   const redirect = target ? null : anchors(page.body, entry.url).find((a) => REDIRECT_PATH.test(a.url.pathname));
   if (redirect) return candidateFrom(entry, feed, redirect.url.href, title, deadline);
-  return target ? candidateFrom(entry, feed, target.url.href, title, deadline) : null;
+  return target ? candidateFrom(entry, feed, target, title, deadline) : '외부 링크 없음';
 }
 
-export async function readEntries(ctx: Context, feed: Pick<Feed, 'url' | 'include'>): Promise<Entry[]> {
+export async function readEntries(ctx: Context, feed: Pick<Feed, 'url' | 'include'>): Promise<Entry[] | null> {
   const page = await ctx.readPage(feed.url);
-  if (!('body' in page) || !page.body) return [];
+  if ('reason' in page) return [];
+  if (!page.body) return null;
   const include = feed.include ? new RegExp(feed.include) : null;
   return entriesOf(page.finalUrl, page.body).filter((e) => !include || include.test(e.text));
+}
+
+function reportUnreadable(ctx: Context, host: string): void {
+  const key = `unreadable:${host}`;
+  const today = kstDateTime(ctx.now()).slice(0, 10);
+  if (ctx.store.getMeta(key) === today) return;
+  ctx.store.setMeta(key, today);
+  reportProblem(ctx, host, new Error('목록을 읽지 못함. 접속 확인이나 차단 여부 확인 필요'));
 }
 
 async function scanFeed(ctx: Context, feed: Feed, budget: number): Promise<number> {
   const { learning } = ctx.store;
   const entries = await readEntries(ctx, feed);
+  if (!entries) {
+    reportUnreadable(ctx, new URL(feed.url).hostname);
+    learning.recordScan(feed.url, false);
+    return 0;
+  }
   learning.recordScan(feed.url, entries.length === 0);
   if (entries.length === 0 && feed.origin === 'learned' && feed.empty_scans + 1 >= MAX_EMPTY_SCANS) learning.retireFeed(feed.url);
   const fresh = entries.filter((e) => !learning.isSeen(e.url)).slice(0, budget);
   const waiting = [...fresh];
   const candidates: Candidate[] = [];
-  const done: string[] = [];
+  const done: { url: string; outcome: string }[] = [];
   const worker = async (): Promise<void> => {
     for (let entry = waiting.shift(); entry; entry = waiting.shift()) {
       try {
-        const candidate = await toCandidate(ctx, feed, entry);
-        if (candidate) candidates.push(candidate);
-        done.push(entry.url);
+        const result = await toCandidate(ctx, feed, entry);
+        if (typeof result !== 'string') candidates.push(result);
+        done.push({ url: entry.url, outcome: typeof result === 'string' ? result : 'candidate' });
       } catch (err) {
         ctx.log(`${entry.url} 읽기 실패: ${err instanceof Error ? err.message : err}`);
       }
@@ -86,7 +96,7 @@ async function scanFeed(ctx: Context, feed: Feed, budget: number): Promise<numbe
   };
   await Promise.all(Array.from({ length: 4 }, worker));
   if (fresh.length > 0) await intake(ctx, `feed:${feed.url}`, candidates);
-  for (const url of done) learning.markSeen(url, feed.url);
+  for (const { url, outcome } of done) learning.markSeen(url, feed.url, outcome);
   return fresh.length;
 }
 

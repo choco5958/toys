@@ -2,6 +2,7 @@ import { reportProblem, type Context } from '../context.ts';
 import { renderPrompt } from '../prompts.ts';
 import { isExhausted } from '../shared/fallback.ts';
 import { byDeadline, kstDateTime } from '../shared/time.ts';
+import { isYoutube, youtubeResting } from '../shared/youtube.ts';
 import { UNKNOWN, verdictSchema, type EventRow } from '../types.ts';
 import { safeDestination, sameDestination } from './destination.ts';
 import { inspectPages, isFormUrl, isReadable, type PageFacts } from './page.ts';
@@ -40,6 +41,7 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     return;
   }
   const pages = await inspectPages(ctx.readPage, event.canonical_url);
+  if (isYoutube(event.canonical_url) && youtubeResting(ctx.store, ctx.now())) return;
   const verdict = await ctx.ask({
     engine,
     task: 'verify',
@@ -64,6 +66,7 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     deadline_at: decision.deadline?.toISOString() ?? null,
     winner_count: decision.winnerCount,
     required_info: decision.requiredInfo,
+    ...(verdict.title?.trim() ? { title: verdict.title.trim().slice(0, 150) } : {}),
     ...(event.organizer === UNKNOWN && verdict.organizer ? { organizer: verdict.organizer.slice(0, 80) } : {}),
     ...(verdict.prize?.trim() && verdict.prize !== UNKNOWN ? { prize: verdict.prize.slice(0, 150) } : {}),
   });
@@ -73,7 +76,9 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
 type Engine = 'codex' | 'claude';
 
 export async function verify(ctx: Context, limit: number): Promise<number> {
-  const pending = ctx.store.byStatus('found').sort(byDeadline).slice(0, limit);
+  const pending = ctx.store.byStatus('found')
+    .filter((event) => !isYoutube(event.canonical_url) || !youtubeResting(ctx.store, ctx.now()))
+    .sort(byDeadline).slice(0, limit);
   const engines: Engine[] = ['codex', 'codex', 'claude', 'codex'];
   let decided = 0;
   let turn = 0;

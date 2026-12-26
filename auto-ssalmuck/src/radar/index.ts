@@ -59,9 +59,9 @@ export async function radar(ctx: Context): Promise<void> {
         `수익 ${field(item.expected, 40)} / 비용 ${field(item.cost, 40)} / 위험 ${field(item.risk, 60)}`,
       ].join('\n'),
     );
-    learning.markSeen(url, SOURCE);
+    learning.markSeen(url, SOURCE, 'candidate');
   }
   const strategies = answer.items.flatMap((i) => (i.strategy ? [i.strategy] : [])).slice(0, 2);
-  const added = (await applyPlan(ctx, { feeds: [], strategies, rewrites: [], retire: [] })).strategies;
+  const added = (await applyPlan(ctx, { feeds: [], strategies, searches: [] })).strategies;
   if (added.length > 0) ctx.log(`소식에서 새 전략: ${added.join(', ')}`);
 }

@@ -25,7 +25,7 @@ N100 서버가 후보를 찾고 공식 공지, 응모 조건, 경품을 검토�
 
 예를 들어 같은 커피 쿠폰 행사가 RSS와 이벤트 모음 사이트에 각각 올라오면 다음 과정을 거칩니다.
 
-1. **발견**: [스캐너](src/collect/scan.ts)가 새 링크를 찾고 [웹 탐색](src/collect/research.ts)이 주최사의 공지를 찾습니다. 기존 후보 채널에 올라온 글도 서버가 읽습니다.
+1. **발견**: [스캐너](src/collect/scan.ts)가 등록된 소스에서 새 링크를 찾고, [최신글 검색](src/collect/search.ts)이 네이버 블로그와 유튜브의 새 글을 찾고, [웹 탐색](src/collect/research.ts)이 주최사의 공지를 찾습니다. 기존 후보 채널에 올라온 글도 서버가 읽습니다.
 2. **중복 확인**: [수집기](src/collect/intake.ts)가 추적 매개변수를 정리하고 최종 주소를 확인합니다. [저장소](src/db/repository.ts)는 주소뿐 아니라 주최사/제목/마감일도 비교합니다. 구글폼과 네이버폼은 주소 꼬리를 빼고 신청서 번호로 비교하며, 이미 전달한 신청서는 검수에서 제외합니다. 같은 행사에 출처가 두 개라면 한 ID에 출처를 연결합니다.
 3. **검수**: [페이지 분석기](src/verify/page.ts)가 입력란, 설문 문항, 응모 링크와 비용 문구를 추출합니다. AI가 구조화한 결과에 [서버 규칙](src/verify/rules.ts)을 적용합니다.
 4. **배정**: [게시기](src/dispatch/publisher.ts)가 마감과 남은 게시량을 확인해 워커 채널 한 곳에 요청합니다. 현재는 영상 제출까지 모두 피클에게 배정합니다.
@@ -173,7 +173,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 
 | 예약 | 주기 | 실행 순서 |
 |---|---|---|
-| [gather](deploy/auto-ssalmuck-gather.timer) | 매시 05분 | `scan`, `collect` 순으로 목록/기존 제보/AI 탐색 결과 수집 |
+| [gather](deploy/auto-ssalmuck-gather.timer) | 매시 05분 | `scan`, `search`, `collect` 순으로 목록/최신글 검색/기존 제보/AI 탐색 결과 수집 |
 | [process](deploy/auto-ssalmuck-process.timer) | 10분마다 | `sync`, `surveys`, `drain`, `health` 순으로 결과 동기화, 패널 요청, 검수/게시, 상태 점검 |
 | [learn](deploy/auto-ssalmuck-learn.timer) | 02/06/10/14/18/22시 15분 | `learn`, `radar`, `share` 순으로 전략 개선과 변경 공유 |
 | [night](deploy/auto-ssalmuck-night.timer) | 매일 22:30 | `report`, `inventory`, `meet` 순으로 일일 보고, 목록 공유, 회의 |
@@ -200,7 +200,8 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | 설정 | 값 | 적용 대상 |
 |---|---:|---|
 | `feedItemsPerRun` | 400 | 스캔 한 번에 읽을 후보 예산 |
-| `scoutsPerRun` / `scoutConcurrency` | 10 / 5 | 한 번에 선택하는 탐색 전략 수와 동시 실행 수 |
+| `scoutsPerRun` / `scoutConcurrency` | 40 / 10 | 한 번에 선택하는 탐색 전략 수와 동시 실행 수. 절반은 오래 쉰 순서, 절반은 무작위 |
+| `searchesPerRun` / `searchPagesPerRun` | 네이버 블로그 20, 유튜브 5 / 200 | 한 번에 검색할 검색어 수와 새로 읽을 블로그 글 상한 |
 | `eventsPerScout` | 30 | 탐색 전략 하나가 반환할 최대 건수 |
 | `verifyPerRun` / `verifyConcurrency` | 200 / 8 | 한 번에 검수할 후보와 동시 검수 수 |
 | `maxVerifyAttempts` | 3 | 일반 검수 오류가 반복될 때 제외하는 횟수 |
@@ -211,7 +212,8 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | `workerShares` | 1 / 0 / 0 | 피클/뮤즈/버드의 배정 비율. 0이면 영상, 재시도, 설문을 포함해 새 요청을 보내지 않음 |
 | `surveySitesPerDay` / `naverPerDay` | 40 / 20 | 하루 설문 사이트 요청 수와 네이버 제출 진입 수 |
 | `unknownAfterHours` / `replyLookbackDays` | 168 / 45 | 결과 미수신 확인 전환 시간과 Slack 조회 일수 |
-| `maxFeeds` / `maxStrategies` | 1,000 / 300 | 소스와 탐색 전략 확장 상한 |
+| `relayHosts` | 소개 사이트 5곳 | 주최사 원문 링크로 바꿔 저장할 중간 소개 사이트와 현재 주소 |
+| `maxFeeds` / `maxStrategies` / `maxSearches` | 1,000 / 1,000 / 1,000 | 소스, 탐색 전략, 검색어 확장 상한 |
 | `lensesPerRun` / `talkCallsPerDay` | 5 / 40 | 개선 관점 수와 하루 대화 호출 상한 |
 | `claudeModel` | `sonnet` | 서버의 Claude 호출 모델 |
 | `codexModels` | 작업별 지정 | 서버의 Codex 호출 모델과 추론 강도. [AI 사용량 제한](#ai-사용량-제한) 참고 |
@@ -399,12 +401,13 @@ pnpm naver:login
 
 <p align="center"><img src="docs/learning-loop.svg" width="560" alt="소스와 탐색 전략을 시험하고 성과에 따라 수정하는 순환 과정"></p>
 
-처음에는 설정 파일의 소스와 전략을 등록합니다. 이후 SQLite가 활성 목록과 성과를 관리합니다. AI는 새 소스, 탐색 범위 수정, 성과가 낮은 전략의 종료를 제안하며 [서버 코드](src/learn/index.ts)가 조건을 검사합니다.
+처음에는 설정 파일의 소스와 전략을 등록합니다. 이후 SQLite가 활성 목록과 성과를 관리합니다. AI는 새 소스, 탐색 전략, 검색어를 제안하며 [서버 코드](src/learn/index.ts)가 중복과 상한을 검사합니다. 이벤트가 어디서 나올지 알 수 없으므로 전략은 성과를 이유로 고치거나 종료하지 않습니다.
 
 | 대상 | 등록/수정 | 종료 |
 |---|---|---|
 | 목록/RSS/JSON | 새 소스에서 항목 3개 이상 확인 | 학습으로 추가된 소스가 6회 연속 비거나, 20회 이상 읽고 20건 이상 발견했지만 통과가 없음 |
-| 탐색 전략 | 활성 상한과 중복 여부를 확인. 한 번 이상 실행한 전략의 설명 수정 가능 | 3회 이상 실행하고 통과가 없는 전략이 종료 후보 |
+| 탐색 전략 | 활성 상한과 중복 여부를 확인 | 자동 종료 없음 |
+| 검색어 | 네이버 블로그와 유튜브로 나눠 상한과 중복 여부를 확인 | 자동 종료 없음 |
 
 같은 키의 초기 전략은 재배포로 덮어쓰지 않습니다. 저장된 탐색 문구가 현재 보상이나 영상 기준과 충돌하면 [공통 탐색 지침](prompts/research.md)을 우선합니다. 학습으로 검수 코드, 필수 개인정보 제한, 비용 조건이 바뀌지는 않습니다.
 

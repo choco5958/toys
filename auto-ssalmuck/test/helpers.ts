@@ -109,7 +109,7 @@ export const candidate = (over: Partial<Candidate> = {}): Candidate => ({
 
 export const verdict = (over: Partial<Verdict> = {}): Verdict => ({
   verdict: 'approve', videoRequired: false, videoPlace: 'none', rewardKind: 'voucher', reason: '확인됨', officialConfirmed: true, officialSource: 'https://example.com/notice', entryUrl: null, humanSteps: [], rejectReasons: [], requiredInfo: ['name', 'phone'],
-  consents: ['개인정보 수집'], winnerCount: 100, deadline: '2026-12-31', prizeValueWon: 5000, organizer: null, prize: null, eventKind: 'other', taxBurden: 'unstated', ...over,
+  consents: ['개인정보 수집'], winnerCount: 100, deadline: '2026-12-31', prizeValueWon: 5000, title: null, organizer: null, prize: null, eventKind: 'other', taxBurden: 'unstated', ...over,
 });
 
 export function seed(h: Harness, n: number, status: 'approved' | 'needs_human' = 'approved'): string {

@@ -15,17 +15,19 @@ import { relayWorkers } from './talk/relay.ts';
 import { createAsk } from './shared/ai.ts';
 import { withFallback } from './shared/fallback.ts';
 import { acquireLock } from './shared/lock.ts';
-import { createProbe, visitAndRead } from './shared/net.ts';
+import { createPacer, createProbe, visitAndRead } from './shared/net.ts';
 import { createRender, withRender } from './shared/render.ts';
 import { createSlack, type Slack } from './shared/slack.ts';
 import { kstDateTime } from './shared/time.ts';
+import { youtubeGate } from './shared/youtube.ts';
 import { STATUS_LABEL, STATUSES, type Status } from './types.ts';
 
 const ALERTED_EXIT = 3;
 
+const HOST_GAP_MS = 700;
 const USAGE = `사용법: node src/cli.ts <명령> [--dry-run]
   run gather|process|naver|learn|night|talk
-  muse | scan | collect | learn | radar | share | verify | publish | surveys | drain | sync | health | report | inventory | talk | meet
+  muse | scan | search | collect | learn | radar | share | verify | publish | surveys | drain | sync | health | report | inventory | talk | meet
   pause | resume
   naver | naver-login | profile
   status | export
@@ -98,20 +100,27 @@ async function main(): Promise<number> {
   const { store, dispose } = openStore(dataDir, dryRun);
   try {
     const slack = createSlack(config.slackToken);
+    const problems: string[] = [];
+    const now = (): Date => new Date();
+    const careful = youtubeGate(store, now, (message) => {
+      problems.push(message);
+      log(message);
+    });
+    const paced = createPacer(HOST_GAP_MS);
     const ctx: Context = {
       store,
       slack: dryRun ? previewSlack(slack) : slack,
       ask: withFallback(createAsk({ ...config.settings, env: process.env }), store, () => new Date(), log),
-      probe: createProbe(),
-      readPage: withRender(createProbe(visitAndRead), config.chromium ? createRender(config.chromium) : null),
+      probe: careful(paced(createProbe())),
+      readPage: careful(paced(withRender(createProbe(visitAndRead), config.chromium ? createRender(config.chromium) : null))),
       settings: config.settings,
       ids: config.ids,
       pickleEnabled: config.pickleEnabled,
       chromium: dryRun ? null : config.chromium,
       profilePath: join(dataDir, 'profile.json'),
-      now: () => new Date(),
+      now,
       log,
-      problems: [],
+      problems,
     };
     if (polling) {
       await relayWorkers(ctx);

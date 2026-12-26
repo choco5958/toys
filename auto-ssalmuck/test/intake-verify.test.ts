@@ -127,7 +127,7 @@ test('탐색 분야를 돌아가며 모두 맡는다', () => {
   const { ctx } = harness();
   const total = ctx.settings.scouts.length;
   const seen = new Set<string>();
-  for (let i = 0; i < Math.ceil(total / ctx.settings.scoutsPerRun); i++) for (const s of nextScouts(ctx)) seen.add(s.key);
+  for (let i = 0; i < Math.ceil(total / Math.ceil(ctx.settings.scoutsPerRun / 2)); i++) for (const s of nextScouts(ctx)) seen.add(s.key);
   assert.equal(seen.size, total);
 });
 

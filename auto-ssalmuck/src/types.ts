@@ -104,6 +104,7 @@ export const verdictSchema = z.object({
   prizeValueWon: z.number().nullable(),
   eventKind: z.enum(['product_trial', 'restaurant_trial', 'other']),
   taxBurden: z.enum(['none', 'organizer', 'winner', 'unstated']),
+  title: z.string().nullable(),
   organizer: z.string().nullable(),
   prize: z.string().nullable(),
 });
