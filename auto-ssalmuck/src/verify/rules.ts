@@ -76,7 +76,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   if (NAVER_ONLY_LOGIN.test(event.login_provider?.trim() ?? '')) rejects.push(REJECT_LABEL.naver_login);
   if (verdict.eventKind !== 'restaurant_trial' && ['other', 'other_game'].includes(verdict.rewardKind)) rejects.push('대상 보상 없음');
   if (verdict.eventKind !== 'restaurant_trial' && [verdict.prize?.trim() || UNKNOWN, event.prize].every((prize) => prize === UNKNOWN)) rejects.push('경품 미확인');
-  if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'fan_item') rejects.push('사인/포토카드');
+  if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'no_value') rejects.push('현금 가치 없는 실물');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'store_credit') rejects.push('자사 전용 적립금/크레딧');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'baby_product') rejects.push('유아용품');
   if (verdict.videoPlace === 'social') rejects.push('블로그 밖 영상 게시');

@@ -145,7 +145,7 @@ test('전화번호 예외는 사칭이나 추가 정보 요구를 허용하지 �
 });
 
 test('보상 종류와 외식 예외를 적용한다', async () => {
-  for (const rewardKind of ['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory'] as const) {
+  for (const rewardKind of ['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory', 'fan_item'] as const) {
     assert.equal(await judged({ rewardKind }), 'approved');
   }
   assert.equal(await judged({ rewardKind: 'other', prize: '손글씨 폰트' }), 'rejected');
@@ -154,7 +154,7 @@ test('보상 종류와 외식 예외를 적용한다', async () => {
   assert.equal(await judged({ rewardKind: 'baby_product', eventKind: 'product_trial', prizeValueWon: 30_000 }), 'rejected');
   assert.equal(await judged({ verdict: 'human', rewardKind: 'cash', prize: '대상 300만원', rejectReasons: ['judged_entry'] }), 'rejected');
   assert.equal(await judged({ verdict: 'human', rewardKind: 'cash', prize: '신고포상금 5만원', rejectReasons: ['report_reward'] }), 'rejected');
-  assert.equal(await judged({ rewardKind: 'fan_item', prize: '사인 폴라로이드' }), 'rejected');
+  assert.equal(await judged({ rewardKind: 'no_value', prize: '시향지' }), 'rejected');
   assert.equal(await judged({ prize: null }, { prize: '미확인' }), 'rejected');
   assert.equal(await judged({ prize: '커피 기프티콘' }, { prize: '미확인' }), 'approved');
   assert.equal(await judged({ rewardKind: 'store_credit', prize: '신규가입 적립금 3,000원' }), 'rejected');

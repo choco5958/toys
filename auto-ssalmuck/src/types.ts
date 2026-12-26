@@ -91,7 +91,7 @@ export const verdictSchema = z.object({
   reason: z.string(),
   videoRequired: z.boolean(),
   videoPlace: z.enum(['none', 'file', 'blog', 'social']),
-  rewardKind: z.enum(['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory', 'store_credit', 'baby_product', 'fan_item', 'other_game', 'other']),
+  rewardKind: z.enum(['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory', 'store_credit', 'baby_product', 'fan_item', 'no_value', 'other_game', 'other']),
   officialConfirmed: z.boolean(),
   officialSource: z.string().nullable(),
   entryUrl: z.string().nullable(),
