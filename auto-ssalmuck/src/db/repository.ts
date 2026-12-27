@@ -72,7 +72,7 @@ export class Store {
   constructor(path: string, now: () => Date = () => new Date()) {
     this.db = new DatabaseSync(path);
     this.now = now;
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.learning = new Learning(this.db, now);
     this.surveys = new Surveys(this.db, now);
     this.db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
