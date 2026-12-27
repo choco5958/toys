@@ -154,6 +154,9 @@ test('보상 종류와 외식 예외를 적용한다', async () => {
   assert.equal(await judged({ rewardKind: 'baby_product', eventKind: 'product_trial', prizeValueWon: 30_000 }), 'rejected');
   assert.equal(await judged({ verdict: 'human', rewardKind: 'cash', prize: '대상 300만원', rejectReasons: ['judged_entry'] }), 'rejected');
   assert.equal(await judged({ verdict: 'human', rewardKind: 'cash', prize: '신고포상금 5만원', rejectReasons: ['report_reward'] }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', rewardKind: 'maplestory', humanSteps: ['login'], rejectReasons: ['in_game'] }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', rewardKind: 'voucher', rejectReasons: ['in_game'] }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', rewardKind: 'maplestory', humanSteps: ['login'] }), 'approved');
   assert.equal(await judged({ rewardKind: 'no_value', prize: '시향지' }), 'rejected');
   assert.equal(await judged({ prize: null }, { prize: '미확인' }), 'rejected');
   assert.equal(await judged({ prize: '커피 기프티콘' }, { prize: '미확인' }), 'approved');
