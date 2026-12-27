@@ -51,3 +51,14 @@ test('리다이렉트를 따라가되 사설 주소와 HTTP 로 가면 막는다
   assert.equal((await probe('https://a.com/gone')).kind, 'dead');
   assert.ok(!visited.some((u) => u.includes('192.168') || u.includes('::1')));
 });
+
+test('페이지를 읽지 못한 이유를 남긴다', async () => {
+  const failing = (err: Error): Visit => async () => { throw err; };
+  const troubleOf = async (visit: Visit): Promise<string | undefined> => {
+    const page = await createProbe(visit, [])('https://a.com/1');
+    return 'trouble' in page ? page.trouble : undefined;
+  };
+  assert.equal(await troubleOf(async () => ({ status: 503, location: null })), 'HTTP 503');
+  assert.equal(await troubleOf(failing(Object.assign(new Error('끊김'), { code: 'ECONNRESET' }))), '연결 실패 (ECONNRESET)');
+  assert.equal(await troubleOf(failing(new Error('중단', { cause: new DOMException('시간 초과', 'TimeoutError') }))), '응답 시간 초과');
+});

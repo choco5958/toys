@@ -62,7 +62,8 @@ export async function applyPlan(ctx: Context, plan: Plan): Promise<Improvement> 
     known.add(url);
     let count = 0;
     try {
-      count = ((await readEntries(ctx, { url, include: null })) ?? []).length;
+      const entries = await readEntries(ctx, { url, include: null });
+      count = 'trouble' in entries ? 0 : entries.length;
     } catch (err) {
       ctx.log(`${url} 시험 실패: ${err instanceof Error ? err.message : err}`);
     }

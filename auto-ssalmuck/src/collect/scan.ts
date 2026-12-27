@@ -9,6 +9,8 @@ import { originalLink, titleOf } from './relay.ts';
 
 const REDIRECT_PATH = /^\/(go|out|link|redirect)\//i;
 const MAX_EMPTY_SCANS = 6;
+const UNREADABLE_RUNS_TO_REPORT = 3;
+const NO_BODY = '본문을 읽지 못함';
 
 type Dropped = '제외 단어' | '마감 지남' | '열리지 않음' | '외부 링크 없음';
 
@@ -40,7 +42,7 @@ async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Cand
   if (entry.direct) return candidateFrom(entry, feed, entry.url, entry.text, listed);
   const page = await ctx.readPage(entry.url);
   if ('reason' in page) return '열리지 않음';
-  if (!page.body) throw new Error('본문을 읽지 못함');
+  if (!page.body) throw new Error(page.trouble ?? NO_BODY);
   const title = titleOf(page.body, entry.text);
   if (!worthChecking(title)) return '제외 단어';
   const deadline = listed ?? guessDeadline(textOf(page.body), ctx.now());
@@ -53,30 +55,38 @@ async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Cand
   return target ? candidateFrom(entry, feed, target, title, deadline) : '외부 링크 없음';
 }
 
-export async function readEntries(ctx: Context, feed: Pick<Feed, 'url' | 'include'>): Promise<Entry[] | null> {
+export async function readEntries(ctx: Context, feed: Pick<Feed, 'url' | 'include'>): Promise<Entry[] | { trouble: string }> {
   const page = await ctx.readPage(feed.url);
   if ('reason' in page) return [];
-  if (!page.body) return null;
+  if (!page.body) return { trouble: page.trouble ?? NO_BODY };
   const include = feed.include ? new RegExp(feed.include) : null;
   return entriesOf(page.finalUrl, page.body).filter((e) => !include || include.test(e.text));
 }
 
-function reportUnreadable(ctx: Context, host: string): void {
+function trackHost(ctx: Context, host: string, trouble: string | null): void {
+  const streakKey = `unreadable_streak:${host}`;
+  const previous = Number(ctx.store.getMeta(streakKey) ?? 0);
+  const streak = trouble === null ? 0 : previous + 1;
+  if (streak !== previous) ctx.store.setMeta(streakKey, String(streak));
+  if (streak < UNREADABLE_RUNS_TO_REPORT) return;
   const key = `unreadable:${host}`;
   const today = kstDateTime(ctx.now()).slice(0, 10);
   if (ctx.store.getMeta(key) === today) return;
   ctx.store.setMeta(key, today);
-  reportProblem(ctx, host, new Error('목록을 읽지 못함. 접속 확인이나 차단 여부 확인 필요'));
+  reportProblem(ctx, host, new Error(`목록을 ${streak}회 연속 읽지 못함. 마지막 오류: ${trouble}`));
 }
 
-async function scanFeed(ctx: Context, feed: Feed, budget: number): Promise<number> {
+async function scanFeed(ctx: Context, feed: Feed, budget: number, hosts: Map<string, string | null>): Promise<number> {
   const { learning } = ctx.store;
   const entries = await readEntries(ctx, feed);
-  if (!entries) {
-    reportUnreadable(ctx, new URL(feed.url).hostname);
+  const host = new URL(feed.url).hostname;
+  if ('trouble' in entries) {
+    ctx.log(`${feed.url} 목록 읽기 실패: ${entries.trouble}`);
+    if (hosts.get(host) !== null) hosts.set(host, entries.trouble);
     learning.recordScan(feed.url, false);
     return 0;
   }
+  hosts.set(host, null);
   learning.recordScan(feed.url, entries.length === 0);
   if (entries.length === 0 && feed.origin === 'learned' && feed.empty_scans + 1 >= MAX_EMPTY_SCANS) learning.retireFeed(feed.url);
   const fresh = entries.filter((e) => !learning.isSeen(e.url)).slice(0, budget);
@@ -102,13 +112,15 @@ async function scanFeed(ctx: Context, feed: Feed, budget: number): Promise<numbe
 
 export async function scan(ctx: Context): Promise<void> {
   seedFeeds(ctx);
+  const hosts = new Map<string, string | null>();
   let budget = ctx.settings.feedItemsPerRun;
   for (const feed of ctx.store.learning.activeFeeds()) {
-    if (budget <= 0) return;
+    if (budget <= 0) break;
     try {
-      budget -= await scanFeed(ctx, feed, budget);
+      budget -= await scanFeed(ctx, feed, budget, hosts);
     } catch (err) {
       reportProblem(ctx, `${feed.name} 읽기 실패`, err);
     }
   }
+  for (const [host, trouble] of hosts) trackHost(ctx, host, trouble);
 }

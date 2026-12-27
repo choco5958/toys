@@ -117,10 +117,16 @@ export const visitOnce: Visit = visitWith(false);
 export const visitAndRead: Visit = visitWith(true);
 
 export type ProbeResult =
-  | { kind: 'open' | 'uncertain'; finalUrl: string; body?: string; limited?: boolean }
+  | { kind: 'open' | 'uncertain'; finalUrl: string; body?: string; limited?: boolean; trouble?: string }
   | { kind: 'dead' | 'blocked'; reason: string };
 
 export type Probe = (url: string) => Promise<ProbeResult>;
+
+function connectionTrouble(err: unknown): string {
+  const { name, code, message, cause } = err as Error & { code?: string | number };
+  if (name === 'TimeoutError' || (cause as Error | undefined)?.name === 'TimeoutError') return '응답 시간 초과';
+  return `연결 실패 (${code ?? message})`;
+}
 
 async function visitWithRetry(visit: Visit, url: URL, waits: number[]): Promise<Hop> {
   for (let attempt = 0; ; attempt++) {
@@ -165,7 +171,7 @@ export function createProbe(visit: Visit = visitOnce, waits: number[] = [2_000, 
         const code = (err as { code?: string }).code;
         if (code === 'BLOCKED_ADDRESS') return { kind: 'blocked', reason: '로컬/사설 주소' };
         if (code === 'ENOTFOUND') return { kind: 'dead', reason: '없는 도메인' };
-        return { kind: 'uncertain', finalUrl: current.href };
+        return { kind: 'uncertain', finalUrl: current.href, trouble: connectionTrouble(err) };
       }
       if (step.status >= 300 && step.status < 400 && step.location) {
         try {
@@ -178,7 +184,8 @@ export function createProbe(visit: Visit = visitOnce, waits: number[] = [2_000, 
       }
       if (step.status === 404 || step.status === 410) return { kind: 'dead', reason: `HTTP ${step.status}` };
       const body = step.body === undefined ? {} : { body: step.body };
-      return { kind: step.status < 300 ? 'open' : 'uncertain', finalUrl: current.href, ...body };
+      if (step.status < 300) return { kind: 'open', finalUrl: current.href, ...body };
+      return { kind: 'uncertain', finalUrl: current.href, trouble: `HTTP ${step.status}`, ...body };
     }
     return { kind: 'dead', reason: '리다이렉트 반복' };
   };

@@ -108,14 +108,34 @@ test('중간 소개 사이트는 원문 주소로 바꾸고 원문이 없으면 
   ]);
 });
 
-test('접속이 막힌 소스는 버리지 않고 하루에 한 번 알린다', async () => {
+test('접속이 막힌 소스는 버리지 않고 3회 연속 실패부터 하루에 한 번 원인과 함께 알린다', async () => {
   const h = harness();
   h.ctx.settings.feeds = [];
   h.store.learning.addFeed({ url: 'https://hub.test/', name: '모음', kind: 'aggregator', include: null, origin: 'learned', status: 'active' });
-  h.ctx.readPage = async (url) => ({ kind: 'uncertain', finalUrl: url });
-  for (let i = 0; i < 8; i++) await scan(h.ctx);
+  h.ctx.readPage = async (url) => ({ kind: 'uncertain', finalUrl: url, trouble: 'HTTP 403' });
+  for (let i = 0; i < 2; i++) await scan(h.ctx);
+  assert.deepEqual(h.ctx.problems, []);
+  for (let i = 0; i < 6; i++) await scan(h.ctx);
   assert.equal(h.store.learning.activeFeeds().length, 1);
-  assert.equal(h.ctx.problems.length, 1);
+  assert.deepEqual(h.ctx.problems, ['hub.test: 목록을 3회 연속 읽지 못함. 마지막 오류: HTTP 403']);
+});
+
+test('같은 사이트의 목록이 하나라도 읽히면 연속 실패로 세지 않는다', async () => {
+  const h = harness();
+  h.ctx.settings.feeds = ['a', 'b'].map((path) => ({ url: `https://hub.test/${path}`, name: path, kind: 'aggregator' as const, include: null }));
+  const logs: string[] = [];
+  h.ctx.log = (message) => void logs.push(message);
+  let healthy = true;
+  h.ctx.readPage = async (url) => (healthy && url.endsWith('/b') ? { kind: 'open', finalUrl: url, body: '<p>없음</p>' } : { kind: 'uncertain', finalUrl: url, trouble: '응답 시간 초과' });
+  for (let i = 0; i < 5; i++) await scan(h.ctx);
+  assert.equal(logs.filter((l) => l === 'https://hub.test/a 목록 읽기 실패: 응답 시간 초과').length, 5);
+  healthy = false;
+  for (let i = 0; i < 2; i++) await scan(h.ctx);
+  healthy = true;
+  await scan(h.ctx);
+  healthy = false;
+  for (let i = 0; i < 2; i++) await scan(h.ctx);
+  assert.deepEqual(h.ctx.problems, []);
 });
 
 test('같은 사이트는 간격을 두고 읽는다', async () => {
