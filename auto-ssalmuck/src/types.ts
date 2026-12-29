@@ -63,7 +63,7 @@ export const HUMAN_STEP_LABEL: Record<HumanStep, string> = {
 export const REJECT_REASONS = [
   'impersonation', 'sensitive_info', 'forced_app_install', 'automation_prohibited', 'unclear_prize_or_organizer', 'expired',
   'purchase_required', 'daily_attendance', 'page_unavailable',
-  'naver_login', 'extra_cost', 'out_of_area', 'ineligible', 'attendance_required', 'judged_entry', 'report_reward', 'in_game',
+  'naver_login', 'extra_cost', 'out_of_area', 'ineligible', 'attendance_required', 'judged_entry', 'report_reward', 'in_game', 'business_only',
 ] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
 
@@ -85,6 +85,7 @@ export const REJECT_LABEL: Record<RejectReason, string> = {
   judged_entry: '작품/제안 심사형 공모',
   report_reward: '신고/제보 포상금',
   in_game: '게임 안에서만 참여',
+  business_only: '기업/사업자 대상 영업',
 };
 
 export const verdictSchema = z.object({
@@ -92,7 +93,7 @@ export const verdictSchema = z.object({
   reason: z.string(),
   videoRequired: z.boolean(),
   videoPlace: z.enum(['none', 'file', 'blog', 'social']),
-  rewardKind: z.enum(['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory', 'store_credit', 'baby_product', 'fan_item', 'no_value', 'other_game', 'other']),
+  rewardKind: z.enum(['cash', 'voucher', 'points', 'product', 'subscription', 'lol', 'maplestory', 'store_credit', 'baby_product', 'sample', 'fan_item', 'no_value', 'other_game', 'other']),
   officialConfirmed: z.boolean(),
   officialSource: z.string().nullable(),
   entryUrl: z.string().nullable(),

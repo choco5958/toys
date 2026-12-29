@@ -80,6 +80,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'no_value') rejects.push('현금 가치 없는 실물');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'store_credit') rejects.push('자사 전용 적립금/크레딧');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'baby_product') rejects.push('유아용품');
+  if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'sample') rejects.push('샘플/견본');
   if (verdict.videoPlace === 'social') rejects.push('블로그 밖 영상 게시');
   if (!safeDestination(event.canonical_url) || !safeDestination(verdict.entryUrl ?? event.canonical_url)) rejects.push('의심스러운 응모 주소');
   if (!confirmed) {
