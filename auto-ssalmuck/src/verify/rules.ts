@@ -4,9 +4,10 @@ import {
   HUMAN_STEP_LABEL, REJECT_LABEL, UNKNOWN, type Candidate, type EventRow, type InfoField, type RejectReason, type Verdict,
 } from '../types.ts';
 
-const LEFT_TO_APPLICANT: readonly RejectReason[] = ['daily_attendance'];
+const leftToApplicant = (reason: RejectReason, verdict: Verdict): boolean =>
+  reason === 'daily_attendance' || (reason === 'automation_prohibited' && verdict.eventKind === 'survey_panel');
 const NAVER_ONLY_LOGIN = /^(?:네이버|naver)\s*(?:로그인|계정|아이디|id|폼|블로그|카페)?$/i;
-const FORBIDDEN_FIELDS: readonly InfoField[] = ['id_number', 'bank_account', 'password'];
+const FORBIDDEN_FIELDS: readonly InfoField[] = ['id_number', 'bank_account'];
 
 export function expiresTooSoon(deadline: Date | null, now: Date, minHoursLeft: number): boolean {
   return deadline !== null && deadline.getTime() - now.getTime() <= hours(minHoursLeft);
@@ -72,7 +73,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   const note = verdict.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
   const withNote = (labels: string[]): string => [...new Set(labels), ...(note ? [note] : [])].join(' / ');
 
-  const rejects = verdict.rejectReasons.filter((r) => !LEFT_TO_APPLICANT.includes(r)).map((r) => REJECT_LABEL[r]);
+  const rejects = verdict.rejectReasons.filter((r) => !leftToApplicant(r, verdict)).map((r) => REJECT_LABEL[r]);
   if (NAVER_ONLY_LOGIN.test(event.login_provider?.trim() ?? '')) rejects.push(REJECT_LABEL.naver_login);
   if (verdict.eventKind !== 'restaurant_trial' && ['other', 'other_game'].includes(verdict.rewardKind)) rejects.push('대상 보상 없음');
   if (verdict.eventKind !== 'restaurant_trial' && [verdict.prize?.trim() || UNKNOWN, event.prize].every((prize) => prize === UNKNOWN)) rejects.push('경품 미확인');
@@ -89,7 +90,8 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
       rejects.push('공식 출처 미확인으로 개인정보 입력 제한');
     }
   }
-  if (requiredInfo.some((f) => FORBIDDEN_FIELDS.includes(f))) rejects.push(REJECT_LABEL.sensitive_info);
+  const passwordOutsideSignup = requiredInfo.includes('password') && !verdict.humanSteps.includes('signup');
+  if (passwordOutsideSignup || requiredInfo.some((f) => FORBIDDEN_FIELDS.includes(f))) rejects.push(REJECT_LABEL.sensitive_info);
   const tax = taxProblem(verdict);
   if (tax) rejects.push(tax);
   for (const step of ['sns_activity', 'app_only'] as const) if (verdict.humanSteps.includes(step)) rejects.push(HUMAN_STEP_LABEL[step]);

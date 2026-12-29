@@ -69,6 +69,10 @@ test('조건을 모두 채운 이벤트만 통과한다', async () => {
   assert.equal(await judged({}), 'approved');
   assert.equal(await judged({ humanSteps: ['captcha'] }), 'approved');
   assert.equal(await judged({ humanSteps: ['app_only'] }), 'rejected');
+  assert.equal(await judged({ humanSteps: ['signup'], requiredInfo: ['email', 'password'], rewardKind: 'points' }), 'approved');
+  assert.equal(await judged({ requiredInfo: ['name', 'password'] }), 'rejected');
+  assert.equal(await judged({ humanSteps: ['signup'], requiredInfo: ['password', 'bank_account'] }), 'rejected');
+  assert.equal(await judged({ humanSteps: ['signup'], requiredInfo: ['password'], rejectReasons: ['automation_prohibited'] }), 'rejected');
   assert.equal(await judged({ verdict: 'human', humanSteps: ['login', 'opinion_writing', 'address'] }), 'approved');
   assert.equal(await judged({ verdict: 'human' }), 'approved');
   assert.equal(await judged({ humanSteps: ['sns_activity'] }), 'rejected');
@@ -95,6 +99,8 @@ test('조건을 모두 채운 이벤트만 통과한다', async () => {
   assert.equal(await judged({ requiredInfo: ['sns_account'] }), 'rejected');
   assert.equal(await judged({ eventKind: 'restaurant_trial', requiredInfo: ['sns_account'] }), 'approved');
   assert.equal(await judged({ rejectReasons: ['automation_prohibited'] }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', eventKind: 'survey_panel', rewardKind: 'points', humanSteps: ['signup'], requiredInfo: ['email', 'password'], rejectReasons: ['automation_prohibited'] }), 'approved');
+  assert.equal(await judged({ eventKind: 'survey_panel', rejectReasons: ['automation_prohibited', 'impersonation'] }), 'rejected');
   assert.equal(await judged({ deadline: '2026-12-20' }), 'rejected');
 });
 
