@@ -5,8 +5,12 @@ export function safeDestination(raw: string): boolean {
   const url = new URL(raw);
   const host = url.hostname;
   return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
-    host.includes('.') && !isIP(host) && !host.startsWith('[') && !host.endsWith('.localhost') &&
+    host.includes('.') && host !== 'news.google.com' && !isIP(host) && !host.startsWith('[') && !host.endsWith('.localhost') &&
     !/(?:^|\.)(?:naver\.com|google\.com|kakao\.com)\./i.test(host);
+}
+
+export function isEventhouse(url: string): boolean {
+  return URL.canParse(url) && /(^|\.)eventhouse\.kr\.?$/.test(new URL(url).hostname);
 }
 
 export function sameDestination(expected: string | null, actual: string): boolean {

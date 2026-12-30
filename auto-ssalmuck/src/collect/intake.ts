@@ -3,6 +3,7 @@ import { parseDeadline } from '../shared/time.ts';
 import { canonicalize, chooseCanonical } from '../shared/url.ts';
 import { isYoutube, watchUrl } from '../shared/youtube.ts';
 import type { Candidate } from '../types.ts';
+import { isEventhouse } from '../verify/destination.ts';
 import { prefilter } from '../verify/rules.ts';
 import { followRelay } from './relay.ts';
 
@@ -41,7 +42,13 @@ export async function intake(ctx: Context, source: string, candidates: Candidate
     const deadline = parseDeadline(candidate.deadline);
     let reason = prefilter(candidate, deadline, ctx.now(), ctx.settings.minHoursLeft);
     let canonicalUrl = isYoutube(official) ? canonicalize(watchUrl(official)) : official;
-    if (!reason && !isYoutube(official)) {
+    if (isEventhouse(official)) {
+      const catalog = new URL(official);
+      if (!/^\/sites\/catalog\.php$/.test(catalog.pathname) || !/^\d+$/.test(catalog.searchParams.get('no') ?? '')) {
+        result.rejected++;
+        continue;
+      }
+    } else if (!reason && !isYoutube(official)) {
       const probed = await ctx.probe(official);
       if ('reason' in probed) reason = probed.reason;
       else canonicalUrl = chooseCanonical(official, probed.finalUrl);

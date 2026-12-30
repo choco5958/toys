@@ -3,6 +3,7 @@ import { escapeText, plainText } from '../shared/slack.ts';
 import { kstDateTime } from '../shared/time.ts';
 import type { SurveyOutcome } from '../db/surveys.ts';
 import type { EventRow } from '../types.ts';
+import { isEventhouse } from '../verify/destination.ts';
 
 export const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
@@ -22,7 +23,9 @@ function shortDeadline(event: EventRow): string {
 const opening = (event: EventRow): string => `응모 요청 ${event.id}${event.attempt > 1 ? ` ${event.attempt}회차` : ''} `;
 
 export function queueMessage(event: EventRow): string {
-  const link = escapeText(event.canonical_url).replaceAll('|', '%7C');
+  const destination = isEventhouse(event.canonical_url) ? event.official_source : event.canonical_url;
+  if (!destination || isEventhouse(destination)) throw new Error('공식 응모 주소가 없음');
+  const link = escapeText(destination).replaceAll('|', '%7C');
   const restriction = event.official_source ? '' : ' [공식 미확인 · 전화번호만 허용]';
   const prize = escapeText(clip(event.prize, 50));
   return `${opening(event)}<${link}|${escapeText(clip(event.title, 40))}>${shortDeadline(event)} · ${prize}${restriction}`;

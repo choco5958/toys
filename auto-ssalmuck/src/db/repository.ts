@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { kstDate, kstDayStart } from '../shared/time.ts';
-import { formKey } from '../shared/url.ts';
+import { canonicalize, formKey } from '../shared/url.ts';
+import { watchUrl } from '../shared/youtube.ts';
 import type { EventRow, InfoField, Status, Worker } from '../types.ts';
 import { Learning } from './learning.ts';
 import { Surveys } from './surveys.ts';
@@ -25,6 +26,17 @@ const ALLOWED: Record<Status, readonly Status[]> = {
 };
 
 export class InvalidTransitionError extends Error {}
+
+export const SOURCE_REVIEW = '공식 공지 재탐색';
+export const MISSING_SOURCE = '공식 출처 미확인으로 개인정보 입력 제한';
+
+function linkKey(input: string): string {
+  const form = formKey(input);
+  if (form) return form;
+  const url = new URL(canonicalize(watchUrl(input)));
+  url.hostname = url.hostname.replace(/^www\./, '');
+  return url.href;
+}
 
 export function canTransition(from: Status, to: Status): boolean {
   return ALLOWED[from].includes(to);
@@ -82,6 +94,15 @@ export class Store {
     for (const name of ['worker', 'official_source', 'entry_url']) {
       if (!columns.some((c) => c.name === name)) this.db.exec(`ALTER TABLE events ADD COLUMN ${name} TEXT`);
     }
+    if (!this.getMeta('links_indexed')) this.atomic(() => {
+      const rows = this.db.prepare('SELECT id, canonical_url, entry_url FROM events').iterate();
+      const insert = this.db.prepare('INSERT OR REPLACE INTO event_links (event_id, role, link_key) VALUES (?, ?, ?)');
+      for (const row of rows) {
+        insert.run(row.id!, 'canonical', linkKey(String(row.canonical_url)));
+        if (typeof row.entry_url === 'string' && URL.canParse(row.entry_url)) insert.run(row.id!, 'entry', linkKey(row.entry_url));
+      }
+      this.setMeta('links_indexed', this.stamp());
+    });
   }
 
   close(): void {
@@ -142,7 +163,7 @@ export class Store {
       const at = this.stamp();
       const existing = this.all<{ id: string }>(
         'SELECT id FROM events WHERE canonical_url = ? OR fingerprint = ? LIMIT 1', event.canonicalUrl, print,
-      )[0] ?? this.listedForm(event.canonicalUrl) ?? this.deliveredForm(event.canonicalUrl) ?? this.openTwin(event);
+      )[0] ?? this.matchLink(event.canonicalUrl) ?? this.openTwin(event);
       const id = existing?.id ?? this.nextId();
       if (!existing) {
         this.db
@@ -153,6 +174,7 @@ export class Store {
             id, event.title, event.organizer, event.canonicalUrl, print, event.prize, event.winnerCount,
             event.deadline?.toISOString() ?? null, JSON.stringify(event.requiredInfo), event.loginProvider, at, at,
           );
+        this.indexLink(id, 'canonical', event.canonicalUrl);
         this.addHistory(id, null, 'found', event.source);
       }
       this.db
@@ -162,27 +184,40 @@ export class Store {
     });
   }
 
-  private formRows(): { id: string; canonical_url: string; entry_url: string | null; status: Status; deadline_at: string | null }[] {
-    return this.all(
-      "SELECT id, canonical_url, entry_url, status, deadline_at FROM events WHERE canonical_url LIKE 'https://docs.google.com/forms/%' OR canonical_url LIKE 'https://form.naver.com/%' OR entry_url LIKE 'https://docs.google.com/forms/%' OR entry_url LIKE 'https://form.naver.com/%' ORDER BY id",
-    );
+  private indexLink(id: string, role: 'canonical' | 'entry', url: string | null): void {
+    if (!url || !URL.canParse(url)) {
+      this.db.prepare('DELETE FROM event_links WHERE event_id = ? AND role = ?').run(id, role);
+      return;
+    }
+    this.db.prepare('INSERT OR REPLACE INTO event_links (event_id, role, link_key) VALUES (?, ?, ?)').run(id, role, linkKey(url));
   }
 
-  private listedForm(url: string): { id: string } | undefined {
-    const key = formKey(url);
-    return key ? this.formRows().find((row) => formKey(row.canonical_url) === key) : undefined;
+  matchLink(url: string, exceptId?: string): { id: string } | undefined {
+    return this.all<{ id: string }>(
+      `SELECT e.id FROM event_links l JOIN events e ON e.id = l.event_id
+       WHERE l.link_key = ? AND e.id <> ?
+         AND ((? AND l.role = 'canonical') OR
+              (e.status NOT IN ('found','rejected') AND (e.deadline_at IS NULL OR e.deadline_at >= ?)))
+       LIMIT 1`,
+      linkKey(url), exceptId ?? '', Number(!exceptId), this.stamp(),
+    )[0];
   }
 
-  deliveredForm(url: string, exceptId?: string): { id: string } | undefined {
-    const key = formKey(url);
-    if (!key) return undefined;
-    const now = this.stamp();
-    return this.formRows().find((row) =>
-      row.id !== exceptId
-      && row.status !== 'found'
-      && row.status !== 'rejected'
-      && (!row.deadline_at || row.deadline_at >= now)
-      && formKey(row.entry_url ?? row.canonical_url) === key);
+  queueSourceReviews(after: Date, limit: number): void {
+    this.atomic(() => {
+      const rows = this.all<{ id: string }>(
+        `UPDATE events SET status = 'found', decision_reason = ?, verify_attempts = 0, updated_at = ?
+         WHERE id IN (
+           SELECT id FROM events e WHERE status = 'rejected' AND queued_at IS NULL
+           AND deadline_at > ? AND video_required = 0 AND official_source IS NULL
+           AND decision_reason LIKE ? AND decision_reason NOT LIKE ?
+           AND NOT EXISTS (SELECT 1 FROM event_history h WHERE h.event_id = e.id AND h.from_status = 'rejected')
+           ORDER BY deadline_at, id LIMIT ?
+         ) RETURNING id`,
+        SOURCE_REVIEW, this.stamp(), after.toISOString(), `${MISSING_SOURCE} / %`, `${MISSING_SOURCE} / % / %`, limit,
+      );
+      for (const { id } of rows) this.addHistory(id, 'rejected', 'found', SOURCE_REVIEW);
+    });
   }
 
   private openTwin(event: NewEvent): { id: string } | undefined {
@@ -216,6 +251,8 @@ export class Store {
     const entries = Object.entries({ ...patch, updated_at: this.stamp() });
     const values = entries.map(([, v]) => (Array.isArray(v) ? JSON.stringify(v) : v)) as SQLInputValue[];
     this.db.prepare(`UPDATE events SET ${entries.map(([k]) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...values, id);
+    if (patch.entry_url !== undefined) this.indexLink(id, 'entry', patch.entry_url);
+    if (patch.canonical_url !== undefined) this.indexLink(id, 'canonical', patch.canonical_url);
   }
 
   transition(id: string, to: Status, reason: string | null, patch: Patch = {}): void {

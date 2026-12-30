@@ -1,7 +1,7 @@
 import type { Context } from '../context.ts';
 import type { Strategy } from '../db/learning.ts';
 import { renderPrompt } from '../prompts.ts';
-import { kstDateTime } from '../shared/time.ts';
+import { hours, kstDateTime } from '../shared/time.ts';
 import { candidateListSchema, type Candidate } from '../types.ts';
 
 export function seedStrategies(ctx: Context): void {
@@ -20,18 +20,22 @@ export function nextScouts(ctx: Context): Strategy[] {
   seedStrategies(ctx);
   const active = ctx.store.learning.activeStrategies();
   const rested = active.splice(0, Math.ceil(ctx.settings.scoutsPerRun / 2));
-  const chosen = [...rested, ...pickRandom(active, ctx.settings.scoutsPerRun - rested.length)];
+  const remaining = ctx.settings.scoutsPerRun - rested.length;
+  const productive = new Set(ctx.store.learning.productiveStrategies());
+  const proven = active.filter((s) => productive.has(s.key)).slice(0, Math.floor(remaining / 2));
+  const chosen = [...rested, ...proven, ...pickRandom(active.filter((s) => !proven.includes(s)), remaining - proven.length)];
   for (const scout of chosen) ctx.store.learning.markRun(scout.key);
   return chosen;
 }
 
-export async function research(ctx: Context, scout: Strategy): Promise<Candidate[]> {
+export async function research(ctx: Context, scout: Pick<Strategy, 'name' | 'engine' | 'scope'>): Promise<Candidate[]> {
   const limit = ctx.settings.eventsPerScout;
   const answer = await ctx.ask({
     engine: scout.engine,
     task: 'research',
     prompt: renderPrompt('research', {
       NOW: kstDateTime(ctx.now()),
+      EARLIEST: kstDateTime(new Date(ctx.now().getTime() + hours(ctx.settings.minHoursLeft))),
       LIMIT: String(limit),
       SOURCES: `${scout.name}: ${scout.scope}`,
       SCANNED_HOSTS: scannedHosts(ctx).join(', '),

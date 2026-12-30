@@ -6,7 +6,7 @@
   "rampUpDays": 0,
   "rampUpLimit": 10000,
   "queuePerRun": 500,
-  "minHoursLeft": 1,
+  "minHoursLeft": 3,
   "verifyPerRun": 200,
   "verifyConcurrency": 8,
   "maxVerifyAttempts": 3,
@@ -605,7 +605,7 @@
       "scope": "중고로 팔리는 피규어, 트레이딩 카드, 레고, 아트토이, 캐릭터 한정판 굿즈, 선수 사인 유니폼과 사인볼, 게임 한정판 패키지를 구매 없이 추첨으로 주는 이벤트. 브랜드 누리집, 스포츠 구단, 게임사, 수집품 유튜브 채널을 찾는다. 당첨 뒤 구매해야 하는 추첨 판매는 뺀다"
     }
   ],
-  "searchesPerRun": { "naver_blog": 20, "youtube": 5 },
+  "searchesPerRun": { "naver_blog": 22, "youtube": 21 },
   "searchPagesPerRun": 200,
   "relayHosts": {
     "todayjupjup.com": "todayjupjup.com",
@@ -708,6 +708,54 @@
     "사인 앨범, 포토카드, 한정판 굿즈처럼 중고로 팔리는 경품을 구매 없이 주는 매거진, 음원 사이트, 방송사, 구단의 이벤트 목록"
   ],
   "feeds": [
+    {
+      "url": "https://modu.go.kr/front/qustnrNew/qustnrNewList.do",
+      "name": "모두의 광장 국민 설문",
+      "kind": "official",
+      "include": null
+    },
+    {
+      "url": "https://event.danawa.com/event/lists",
+      "name": "다나와 진행 이벤트",
+      "kind": "official",
+      "include": null
+    },
+    {
+      "url": "https://moadeuk.com/giveaways",
+      "name": "모아득 경품 목록",
+      "kind": "aggregator",
+      "include": null
+    },
+    {
+      "url": "https://www.eventhouse.kr/sites/website.php?view=1",
+      "name": "이벤트하우스 웹사이트 진행 목록",
+      "kind": "aggregator",
+      "include": null
+    },
+    {
+      "url": "https://www.eventhouse.kr/sites/youtube.php?view=1",
+      "name": "이벤트하우스 유튜브 진행 목록",
+      "kind": "aggregator",
+      "include": null
+    },
+    {
+      "url": "https://www.eventhouse.kr/sites/website.php?view=1&p=1&page=2",
+      "name": "이벤트하우스 웹사이트 이전 목록",
+      "kind": "aggregator",
+      "include": null
+    },
+    {
+      "url": "https://www.eventhouse.kr/sites/youtube.php?view=1&p=1&page=2",
+      "name": "이벤트하우스 유튜브 이전 목록",
+      "kind": "aggregator",
+      "include": null
+    },
+    {
+      "url": "https://yuvent.co.kr/",
+      "name": "유벤트 최신 영상",
+      "kind": "aggregator",
+      "include": null
+    },
     {
       "url": "https://hanpun.xyz/",
       "name": "한푼줍줍",

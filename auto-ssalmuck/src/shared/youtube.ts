@@ -11,8 +11,11 @@ export const isYoutube = (url: string): boolean => URL.canParse(url) && HOSTS.te
 
 export function watchUrl(input: string): string {
   const url = new URL(input);
-  const id = url.hostname === 'youtu.be' ? url.pathname.slice(1) : '';
-  return /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : input;
+  if (!HOSTS.test(url.hostname)) return input;
+  const id = url.hostname === 'youtu.be' ? url.pathname.slice(1)
+    : url.pathname === '/watch' ? url.searchParams.get('v')
+    : /^\/(?:shorts|live|embed)\/([\w-]{11})\/?$/.exec(url.pathname)?.[1];
+  return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : input;
 }
 
 export const youtubeResting = (store: Store, now: Date): boolean => (store.getMeta(RESTING_UNTIL) ?? '') > now.toISOString();

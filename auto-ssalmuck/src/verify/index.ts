@@ -1,18 +1,22 @@
+import { rememberYoutubeChannel } from '../collect/youtube-channels.ts';
+import { SOURCE_REVIEW } from '../db/repository.ts';
 import { reportProblem, type Context } from '../context.ts';
 import { renderPrompt } from '../prompts.ts';
 import { isExhausted } from '../shared/fallback.ts';
 import { byDeadline, kstDateTime } from '../shared/time.ts';
 import { isYoutube, youtubeResting } from '../shared/youtube.ts';
 import { UNKNOWN, verdictSchema, type EventRow } from '../types.ts';
-import { safeDestination, sameDestination } from './destination.ts';
-import { inspectPages, isFormUrl, isReadable, type PageFacts } from './page.ts';
+import { isEventhouse, safeDestination, sameDestination } from './destination.ts';
+import { inspectPages, isFormUrl, isReadable, readableUrl, type PageFacts } from './page.ts';
 import { decide, expiresTooSoon } from './rules.ts';
 
 function describe(event: EventRow, introducedAt: string[]): string {
   return JSON.stringify({
     title: event.title,
     organizer: event.organizer,
-    officialUrl: event.canonical_url,
+    officialUrl: isEventhouse(event.canonical_url) ? null : event.canonical_url,
+    catalogUrl: isEventhouse(event.canonical_url) ? event.canonical_url : null,
+    recheckEntry: event.decision_reason === SOURCE_REVIEW ? event.entry_url ?? event.canonical_url : null,
     introducedAt,
     prize: event.prize,
     winnerCount: event.winner_count,
@@ -22,16 +26,27 @@ function describe(event: EventRow, introducedAt: string[]): string {
   });
 }
 
-async function checkExternalForm(ctx: Context, pages: PageFacts[], source: string, entry: string) {
-  if (!safeDestination(source) || !safeDestination(entry)) return 'mismatch';
+const CLOSED_FORM = /더\s*이상\s*응답을\s*(?:받지|제출할 수 없)|(?:설문|폼|응답|신청|접수)(?:의)?\s*(?:기간)?(?:이|가)\s*(?:종료|마감)되었|no longer accepting responses/i;
+
+async function checkExternalForm(ctx: Context, pages: PageFacts[], source: string, entry: string, requireNotice: boolean) {
+  if (!safeDestination(source) || !safeDestination(entry) || isEventhouse(source) || isEventhouse(entry)) return 'mismatch';
   if (isFormUrl(new URL(source))) return 'unknown';
   const externalForm = isFormUrl(new URL(entry));
-  if (!externalForm && new URL(entry).origin === new URL(source).origin) return 'confirmed';
-  const notice = sameDestination(source, pages[0]?.url ?? '') ? pages : await inspectPages(ctx.readPage, source);
+  if (!requireNotice && !externalForm && new URL(entry).origin === new URL(source).origin) return 'confirmed';
+  const noticeUrl = readableUrl(source);
+  const notice = sameDestination(noticeUrl, pages[0]?.url ?? '') ? pages : await inspectPages(ctx.readPage, noticeUrl);
   const first = notice[0];
-  if (!first || isFormUrl(new URL(first.url)) || new URL(first.url).origin !== new URL(source).origin) return 'unknown';
+  if (!first || isFormUrl(new URL(first.url)) || new URL(first.url).origin !== new URL(noticeUrl).origin) return 'unknown';
+  if (requireNotice && (!sameDestination(noticeUrl, first.url) || /\/(?:log-?in|sign-?in|auth)(?:\/|\.|$)/i.test(new URL(first.url).pathname))) return 'unknown';
+  if (sameDestination(noticeUrl, readableUrl(entry))) return isReadable([first]) ? 'confirmed' : 'unknown';
   const targets = [...first.entryLinks, ...notice.slice(1).map((page) => page.url)];
-  if (targets.some((url) => sameDestination(entry, url))) return 'confirmed';
+  if (targets.some((url) => sameDestination(entry, url))) {
+    if (requireNotice) {
+      const target = pages.find((p) => sameDestination(entry, p.url)) ?? notice.find((p) => sameDestination(entry, p.url));
+      if (!target || !isReadable([target]) || CLOSED_FORM.test(target.text)) return 'unknown';
+    }
+    return 'confirmed';
+  }
   return externalForm && targets.some((url) => isFormUrl(new URL(url))) ? 'mismatch' : 'unknown';
 }
 
@@ -40,8 +55,14 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     ctx.store.transition(event.id, 'rejected', '마감이 지났거나 임박함');
     return;
   }
-  const pages = await inspectPages(ctx.readPage, event.canonical_url);
+  const catalog = isEventhouse(event.canonical_url);
+  const pages = catalog ? [] : await inspectPages(ctx.readPage, event.canonical_url);
   if (isYoutube(event.canonical_url) && youtubeResting(ctx.store, ctx.now())) return;
+  const first = pages[0];
+  if (first && isFormUrl(new URL(first.url)) && CLOSED_FORM.test(first.text)) {
+    ctx.store.transition(event.id, 'rejected', '응답 접수 종료');
+    return;
+  }
   const verdict = await ctx.ask({
     engine,
     task: 'verify',
@@ -50,18 +71,25 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     web: true,
     timeoutMs: 6 * 60_000,
   });
+  const recheck = event.decision_reason === SOURCE_REVIEW;
+  const entry = verdict.entryUrl ?? (catalog ? verdict.officialSource : recheck ? event.entry_url : null) ?? event.canonical_url;
+  if (recheck && !sameDestination(event.entry_url ?? event.canonical_url, entry)) verdict.rejectReasons.push('impersonation');
+  if (pages.some((page) => sameDestination(entry, page.url) && isFormUrl(new URL(page.url)) && CLOSED_FORM.test(page.text))) {
+    verdict.rejectReasons.push('expired');
+  }
   if (verdict.officialConfirmed && verdict.officialSource) {
-    const evidence = await checkExternalForm(ctx, pages, verdict.officialSource, verdict.entryUrl ?? event.canonical_url);
+    const evidence = await checkExternalForm(ctx, pages, verdict.officialSource, entry, catalog || recheck);
     if (evidence === 'mismatch') verdict.rejectReasons.push('impersonation');
     if (evidence !== 'confirmed') verdict.officialConfirmed = false;
   }
   const decision = decide(event, verdict, ctx.now(), ctx.settings.minHoursLeft, isReadable(pages));
-  const twin = decision.status === 'rejected' ? undefined : ctx.store.deliveredForm(verdict.entryUrl ?? event.canonical_url, event.id);
+  const twin = decision.status === 'rejected' ? undefined : ctx.store.matchLink(entry, event.id)
+    ?? (catalog && verdict.officialSource ? ctx.store.matchLink(verdict.officialSource, event.id) : undefined);
   const status = twin ? 'rejected' : decision.status;
   ctx.store.transition(event.id, status, twin ? `${twin.id} 와 같은 신청서` : decision.reason, {
     official_source: verdict.officialConfirmed ? verdict.officialSource : null,
     video_required: Number(decision.videoRequired),
-    entry_url: verdict.entryUrl ?? event.canonical_url,
+    entry_url: entry,
     score: decision.score,
     deadline_at: decision.deadline?.toISOString() ?? null,
     winner_count: decision.winnerCount,
@@ -70,6 +98,8 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     ...(event.organizer === UNKNOWN && verdict.organizer ? { organizer: verdict.organizer.slice(0, 80) } : {}),
     ...(verdict.prize?.trim() && verdict.prize !== UNKNOWN ? { prize: verdict.prize.slice(0, 150) } : {}),
   });
+  const channel = pages[0]?.channel;
+  if (channel && status === 'approved') rememberYoutubeChannel(ctx, pages[0]!.url, channel.id, channel.name);
   ctx.log(`${event.id} ${status} ${decision.score}점 ${event.title}`);
 }
 

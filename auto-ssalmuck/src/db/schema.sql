@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS events_status ON events(status);
 
+CREATE TABLE IF NOT EXISTS event_links (
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  link_key TEXT NOT NULL,
+  PRIMARY KEY (event_id, role)
+);
+
+CREATE INDEX IF NOT EXISTS event_links_key ON event_links(link_key);
+
 CREATE TABLE IF NOT EXISTS event_sources (
   event_id TEXT NOT NULL REFERENCES events(id),
   source TEXT NOT NULL,
@@ -74,6 +83,23 @@ CREATE TABLE IF NOT EXISTS feed_items (
   seen_at TEXT NOT NULL,
   outcome TEXT
 );
+
+CREATE TABLE IF NOT EXISTS youtube_channels (
+  channel_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  checked_at TEXT,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS youtube_channel_videos (
+  url TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES youtube_channels(channel_id)
+);
+
+CREATE INDEX IF NOT EXISTS youtube_channel_videos_channel ON youtube_channel_videos(channel_id);
+
+CREATE INDEX IF NOT EXISTS event_history_rechecks ON event_history(event_id) WHERE from_status = 'rejected';
 
 CREATE TABLE IF NOT EXISTS searches (
   channel TEXT NOT NULL,

@@ -4,6 +4,7 @@ import { kstDateTime, parseDeadline } from '../shared/time.ts';
 import { UNKNOWN, type Candidate } from '../types.ts';
 import { textOf } from '../verify/page.ts';
 import { anchors, entriesOf, guessDeadline, worthChecking, type Entry } from './entries.ts';
+import { isEventhouseList } from './eventhouse.ts';
 import { intake } from './intake.ts';
 import { originalLink, titleOf } from './relay.ts';
 
@@ -29,16 +30,18 @@ function cleanTitle(title: string): string {
 
 function candidateFrom(entry: Entry, feed: Feed, officialUrl: string, title: string, deadline: string | null): Candidate {
   return {
-    title: cleanTitle(title).slice(0, 150), organizer: UNKNOWN, officialUrl, sourceUrl: entry.direct ? feed.url : entry.url, prize: UNKNOWN, winnerCount: null, deadline,
+    title: cleanTitle(title).slice(0, 150), officialUrl, sourceUrl: entry.direct ? feed.url : entry.url, deadline,
+    organizer: entry.eventhouse?.organizer ?? UNKNOWN, prize: entry.eventhouse?.prize ?? UNKNOWN, winnerCount: entry.eventhouse?.winnerCount ?? null,
     requiredInfo: [], loginProvider: null, purchaseRequired: null, evidence: entry.text,
   };
 }
 
 async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Candidate | Dropped> {
-  const listed = guessDeadline(entry.text, ctx.now());
+  const listed = guessDeadline(entry.eventhouse?.closing ?? entry.text, ctx.now());
   const listedDate = parseDeadline(listed);
   if (!worthChecking(entry.text)) return '제외 단어';
   if (listedDate && listedDate <= ctx.now()) return '마감 지남';
+  if (entry.eventhouse) return candidateFrom(entry, feed, entry.eventhouse.videoUrl ?? entry.url, entry.eventhouse.title, listed);
   if (entry.direct) return candidateFrom(entry, feed, entry.url, entry.text, listed);
   const page = await ctx.readPage(entry.url);
   if ('reason' in page) return '열리지 않음';
@@ -57,10 +60,17 @@ async function toCandidate(ctx: Context, feed: Feed, entry: Entry): Promise<Cand
 
 export async function readEntries(ctx: Context, feed: Pick<Feed, 'url' | 'include'>): Promise<Entry[] | { trouble: string }> {
   const page = await ctx.readPage(feed.url);
-  if ('reason' in page) return [];
+  const eventhouse = isEventhouseList(new URL(feed.url));
+  if ('reason' in page) return eventhouse ? { trouble: page.reason } : [];
   if (!page.body) return { trouble: page.trouble ?? NO_BODY };
-  const include = feed.include ? new RegExp(feed.include) : null;
-  return entriesOf(page.finalUrl, page.body).filter((e) => !include || include.test(e.text));
+  if (eventhouse && (page.kind !== 'open' || !isEventhouseList(new URL(page.finalUrl))
+    || !/data-eh-inline-no\s*=|현재 검색한 정보가 없습니다/.test(page.body))) {
+    return { trouble: page.trouble ?? '이벤트하우스 목록을 확인할 수 없음' };
+  }
+  const entries = entriesOf(page.finalUrl, page.body);
+  if (!feed.include) return entries;
+  const include = new RegExp(feed.include);
+  return entries.filter((e) => include.test(e.text));
 }
 
 function trackHost(ctx: Context, host: string, trouble: string | null): void {

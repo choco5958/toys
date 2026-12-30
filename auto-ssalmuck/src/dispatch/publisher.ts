@@ -2,6 +2,7 @@ import type { Context } from '../context.ts';
 import { SlackApiError, type SlackMessage } from '../shared/slack.ts';
 import { byDeadline, days, slackTs } from '../shared/time.ts';
 import { WORKERS, type EventRow, type Worker } from '../types.ts';
+import { isEventhouse, safeDestination } from '../verify/destination.ts';
 import { expiresTooSoon } from '../verify/rules.ts';
 import { findPosted, parseStart, queueMessage } from './messages.ts';
 
@@ -78,12 +79,23 @@ async function publishQueue(ctx: Context): Promise<void> {
         ctx.store.transition(event.id, 'skipped', '영상 제출 필수');
         return false;
       }
-      return !expiresTooSoon(event.deadline_at ? new Date(event.deadline_at) : null, ctx.now(), ctx.settings.minHoursLeft);
+      if (isEventhouse(event.canonical_url) && (!event.official_source || !safeDestination(event.official_source) || isEventhouse(event.official_source) || isEventhouse(event.entry_url ?? ''))) {
+        ctx.store.transition(event.id, 'skipped', '공식 응모 주소가 없음');
+        return false;
+      }
+      return true;
     })
     .sort((a, b) => byDeadline(a, b) || Number(b.attempt > 1) - Number(a.attempt > 1) || (b.score ?? 0) - (a.score ?? 0));
-  for (const event of ready.slice(0, room)) {
+  let sent = 0;
+  for (const event of ready) {
+    if (expiresTooSoon(event.deadline_at ? new Date(event.deadline_at) : null, ctx.now(), ctx.settings.minHoursLeft)) {
+      ctx.store.transition(event.id, 'skipped', '마감이 지났거나 임박함');
+      continue;
+    }
+    if (sent >= room) break;
     ctx.store.transition(event.id, 'publishing', null, { worker: activeWorker(ctx, event.worker) });
     await deliver(ctx, ctx.store.get(event.id));
+    sent++;
   }
 }
 

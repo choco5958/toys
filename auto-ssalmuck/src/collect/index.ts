@@ -1,6 +1,8 @@
 import { reportProblem, type Context } from '../context.ts';
 import { isExhausted } from '../shared/fallback.ts';
+import { hours } from '../shared/time.ts';
 import { intake } from './intake.ts';
+import { discoveryLeads, type LeadBatch } from './leads.ts';
 import { nextScouts, research } from './research.ts';
 import { readSlackCandidates } from './slack-candidates.ts';
 
@@ -15,12 +17,14 @@ export async function collectMuse(ctx: Context): Promise<void> {
 }
 
 export async function collect(ctx: Context): Promise<void> {
+  ctx.store.queueSourceReviews(new Date(ctx.now().getTime() + hours(ctx.settings.minHoursLeft)), ctx.settings.verifyConcurrency);
   await collectMuse(ctx);
-  const waiting = nextScouts(ctx);
+  const waiting: LeadBatch[] = [...await discoveryLeads(ctx), ...nextScouts(ctx)];
   const worker = async (): Promise<void> => {
     for (let scout = waiting.shift(); scout; scout = waiting.shift()) {
       try {
         await intake(ctx, scout.key, await research(ctx, scout));
+        scout.complete?.();
       } catch (err) {
         reportProblem(ctx, `${scout.name} 수집 실패`, err);
         if (isExhausted(err)) {

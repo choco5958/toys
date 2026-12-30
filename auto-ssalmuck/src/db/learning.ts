@@ -127,6 +127,25 @@ export class Learning {
     return this.all("SELECT * FROM strategies WHERE status = 'active' ORDER BY run_at IS NOT NULL, run_at, rowid");
   }
 
+  pastOrganizers(): { organizer: string; url: string }[] {
+    return this.all(
+      `SELECT organizer, official_source AS url FROM events
+       WHERE applied_at IS NOT NULL AND official_source IS NOT NULL
+       AND julianday(applied_at) >= julianday(?, '-90 days') ORDER BY applied_at DESC`,
+      this.now().toISOString(),
+    );
+  }
+
+  productiveStrategies(): string[] {
+    return this.all<{ source: string }>(
+      `SELECT DISTINCT s.source FROM event_sources s
+       JOIN events e ON e.id = s.event_id
+       JOIN strategies a ON a.key = s.source
+       WHERE e.applied_at IS NOT NULL AND julianday(e.applied_at) >= julianday(?, '-7 days')`,
+      this.now().toISOString(),
+    ).map((row) => row.source);
+  }
+
   markRun(key: string): void {
     this.run('UPDATE strategies SET runs = runs + 1, run_at = ? WHERE key = ?', this.now().toISOString(), key);
   }

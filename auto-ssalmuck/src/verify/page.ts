@@ -1,4 +1,5 @@
 import type { Probe } from '../shared/net.ts';
+import { watchUrl } from '../shared/youtube.ts';
 
 export interface PageFacts {
   url: string;
@@ -7,6 +8,7 @@ export interface PageFacts {
   controls: string[];
   formQuestions: string[];
   entryLinks: string[];
+  channel?: { id: string; name: string };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -63,7 +65,18 @@ const ENTRY_PLATFORMS = /(^|\.)(gleam\.io|sweepwidget\.com|kingsumo\.com|wn\.nr|
 
 export const isEntryPlatform = (url: URL): boolean => ENTRY_PLATFORMS.test(url.hostname);
 
-function entryLinksOf(html: string, base: string): string[] {
+function textForms(text: string): URL[] {
+  const forms: URL[] = [];
+  for (const hit of text.matchAll(/https:\/\/[^\s<>"')\]]+/g)) {
+    const raw = hit[0].replace(/[.,;]+$/, '');
+    if (!URL.canParse(raw)) continue;
+    const url = new URL(raw);
+    if (isFormUrl(url)) forms.push(url);
+  }
+  return forms;
+}
+
+function entryLinksOf(html: string, base: string, text: string): string[] {
   const links = [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/gi)].flatMap((m) => {
     const tag = m[0].slice(0, m[0].indexOf('>') + 1);
     const label = textOf(m[2]!) || attribute(m[2]!, 'alt');
@@ -78,6 +91,7 @@ function entryLinksOf(html: string, base: string): string[] {
       return [];
     }
   });
+  links.push(...textForms(text));
   const ordered = links.sort((a, b) => Number(isFormUrl(b)) - Number(isFormUrl(a)));
   return [...new Set(ordered.map((u) => u.href))].slice(0, 5);
 }
@@ -107,9 +121,18 @@ function videoField(html: string, name: string): string {
 }
 
 function videoFacts(url: string, html: string): PageFacts {
-  const text = ['ownerChannelName', 'title', 'shortDescription'].map((name) => videoField(html, name)).join('\n').trim();
-  const links = [...text.matchAll(/https:\/\/[^\s<>"')]+/g)].map((m) => m[0]).filter((link) => URL.canParse(link) && isFormUrl(new URL(link)));
-  return { url, text: text.slice(0, 9_000), costNotes: costNotesOf(text), controls: [], formQuestions: [], entryLinks: [...new Set(links)].slice(0, 5) };
+  const start = html.indexOf('"videoDetails":{');
+  const details = start < 0 ? '' : html.slice(start, start + 80_000).split(/},"(?:playerConfig|microformat|annotations|storyboards|captions)":/, 1)[0]!;
+  const videoId = new URL(watchUrl(url)).searchParams.get('v');
+  const matched = !!videoId && videoField(details, 'videoId') === videoId;
+  const name = (matched && videoField(details, 'author')) || videoField(html, 'ownerChannelName');
+  const content = matched ? details : html;
+  const text = [name, videoField(content, 'title'), videoField(content, 'shortDescription')].join('\n').trim();
+  const links = textForms(text).map((link) => link.href);
+  return {
+    url, text: text.slice(0, 9_000), costNotes: costNotesOf(text), controls: [], formQuestions: [], entryLinks: [...new Set(links)].slice(0, 5),
+    ...(matched ? { channel: { id: videoField(details, 'channelId'), name } } : {}),
+  };
 }
 
 export const isReadable = (pages: PageFacts[]): boolean =>
@@ -127,7 +150,7 @@ export function extractFacts(url: string, html: string): PageFacts {
     costNotes: costNotesOf([text, ...formQuestions].join(' ')),
     controls: controlsOf(visible),
     formQuestions,
-    entryLinks: isFormUrl(new URL(url)) ? [] : entryLinksOf(visible, url),
+    entryLinks: isFormUrl(new URL(url)) ? [] : entryLinksOf(visible, url, text),
   };
 }
 

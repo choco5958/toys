@@ -1,11 +1,10 @@
-import { safeDestination } from './destination.ts';
+import { MISSING_SOURCE, SOURCE_REVIEW } from '../db/repository.ts';
+import { isEventhouse, safeDestination } from './destination.ts';
 import { hours, parseDeadline } from '../shared/time.ts';
 import {
-  HUMAN_STEP_LABEL, REJECT_LABEL, UNKNOWN, type Candidate, type EventRow, type InfoField, type RejectReason, type Verdict,
+  HUMAN_STEP_LABEL, REJECT_LABEL, UNKNOWN, type Candidate, type EventRow, type InfoField, type Verdict,
 } from '../types.ts';
 
-const leftToApplicant = (reason: RejectReason, verdict: Verdict): boolean =>
-  reason === 'daily_attendance' || (reason === 'automation_prohibited' && verdict.eventKind === 'survey_panel');
 const NAVER_ONLY_LOGIN = /^(?:네이버|naver)\s*(?:로그인|계정|아이디|id|폼|블로그|카페)?$/i;
 const FORBIDDEN_FIELDS: readonly InfoField[] = ['id_number', 'bank_account'];
 
@@ -75,7 +74,13 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   const note = verdict.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
   const withNote = (labels: string[]): string => [...new Set(labels), ...(note ? [note] : [])].join(' / ');
 
-  const rejects = verdict.rejectReasons.filter((r) => !leftToApplicant(r, verdict)).map((r) => REJECT_LABEL[r]);
+  const rejects = verdict.rejectReasons
+    .filter((r) => r !== 'daily_attendance' && !(r === 'automation_prohibited' && verdict.eventKind === 'survey_panel'))
+    .map((r) => REJECT_LABEL[r]);
+  if (verdict.humanSteps.includes('marketing_consent')) rejects.push('마케팅 수신 동의 필수');
+  if (verdict.humanSteps.includes('uncertain')) rejects.push('참여 조건 미확인');
+  if (isEventhouse(verdict.officialSource ?? '') || isEventhouse(verdict.entryUrl ?? '')) rejects.push('소개 사이트는 응모처가 아님');
+  if (!confirmed && (isEventhouse(event.canonical_url) || event.decision_reason === SOURCE_REVIEW)) rejects.push('공식 공지 대조 실패');
   if (NAVER_ONLY_LOGIN.test(event.login_provider?.trim() ?? '')) rejects.push(REJECT_LABEL.naver_login);
   if (verdict.eventKind !== 'restaurant_trial' && ['other', 'other_game'].includes(verdict.rewardKind)) rejects.push('대상 보상 없음');
   if (verdict.eventKind !== 'restaurant_trial' && [verdict.prize?.trim() || UNKNOWN, event.prize].every((prize) => prize === UNKNOWN)) rejects.push('경품 미확인');
@@ -91,7 +96,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
     if (!pageRead || !organizer || organizer === UNKNOWN) rejects.push('주최사 또는 응모 페이지 미확인');
     if (requiredInfo.some((field) => field !== 'phone') ||
         verdict.humanSteps.some((step) => ['address', 'signup', 'identity_verification', 'third_party_consent'].includes(step))) {
-      rejects.push('공식 출처 미확인으로 개인정보 입력 제한');
+      rejects.push(MISSING_SOURCE);
     }
   }
   const passwordOutsideSignup = requiredInfo.includes('password') && !verdict.humanSteps.includes('signup');
@@ -101,8 +106,8 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   for (const step of ['sns_activity', 'app_only'] as const) if (verdict.humanSteps.includes(step)) rejects.push(HUMAN_STEP_LABEL[step]);
   if (verdict.eventKind === 'other' && requiredInfo.includes('sns_account')) rejects.push(HUMAN_STEP_LABEL.sns_activity);
   if (expiresTooSoon(deadline, now, minHoursLeft)) rejects.push('마감이 지났거나 임박함');
-  const rejectedOutright = verdict.verdict === 'reject' && verdict.rejectReasons.length === 0;
-  if (rejectedOutright || rejects.length > 0) return { ...base, status: 'rejected', reason: withNote(rejects) };
+  if (verdict.verdict === 'reject' && !verdict.rejectReasons.length && !rejects.length) rejects.push('응모 불가');
+  if (rejects.length > 0) return { ...base, status: 'rejected', reason: withNote(rejects) };
 
   const work = verdict.humanSteps.map((s) => HUMAN_STEP_LABEL[s]);
   if (!confirmed) work.unshift('공식 미확인 · 전화번호만 허용');

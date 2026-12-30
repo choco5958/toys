@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { attribute, textOf } from '../verify/page.ts';
+import { eventhouseEntries, isEventhouseList, type EventhouseDetails } from './eventhouse.ts';
 
 export interface Entry {
   url: string;
   text: string;
   direct: boolean;
+  eventhouse?: EventhouseDetails;
 }
 
 const EVENT_WORDS = /이벤트|퀴즈|설문|만족도|응모|추첨|경품|체험단|공모|투표|기프티콘|상품권|쿠폰|포인트|증정|사전\s*(?:예약|등록)|댓글|모집|giveaway|sweepstake|contest|raffle|win\b/i;
@@ -121,6 +123,7 @@ export function entriesOf(base: string, html: string): Entry[] {
   if (/^\s*[{[]/.test(html)) return jsonEntries(base, html);
   if (/<(rss|feed)\b/i.test(html.slice(0, 2_000))) return feedDocument(html, base);
   const home = new URL(base);
+  if (isEventhouseList(home)) return eventhouseEntries(html);
   const longest = new Map<string, { url: URL; text: string }>();
   for (const a of anchors(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' '), base)) {
     const known = longest.get(a.url.href);
