@@ -44,6 +44,18 @@ test('영상 검색 결과에서 이벤트를 알리는 것만 넣고 당첨자 
   assert.deepEqual(found.map((c) => [c.officialUrl, c.title, c.organizer, c.deadline]), [['https://www.youtube.com/watch?v=aaaaaaaaaaa', '[이벤트] 신제품 "소개"', '공식 채널', '2026-12-31']]);
 });
 
+test('영상 제출이 명시적으로 필수인 검색 결과만 빼고 시청과 선택 제출은 남긴다', () => {
+  const html = [
+    video('aaaaaaaaaaa', '추첨 이벤트', '동영상 파일 제출 필수'),
+    video('bbbbbbbbbbb', '블로그 체험단 이벤트', '후기에 영상 삽입 필수'),
+    video('ccccccccccc', '댓글 이벤트', '영상 시청 필수'),
+    video('ddddddddddd', '후기 이벤트', '사진 또는 영상 제출 필수'),
+    video('eeeeeeeeeee', '퀴즈 이벤트', '영상 제출 필수 아님'),
+  ].join(',');
+  const found = videoCandidates(html, 'https://www.youtube.com/results', now);
+  assert.deepEqual(found.map((c) => c.title), ['댓글 이벤트', '후기 이벤트', '퀴즈 이벤트']);
+});
+
 test('유튜브가 요청을 제한하면 쉬고 그동안 검수를 미룬다', async () => {
   const h = harness();
   const alerts: string[] = [];

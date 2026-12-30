@@ -222,8 +222,8 @@ test('버드를 연결하면 세 워커가 같은 수로 나눠 받는다', asyn
   await publish(h.ctx);
   assert.equal(h.store.get(mine[0]!.id).status, 'applied');
   assert.equal(h.store.get(mine[1]!.id).worker, '피클');
-  assert.equal(h.store.get(mine[2]!.id).worker, '뮤즈');
-  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [4, 4, 3]);
+  assert.equal(h.store.get(mine[2]!.id).status, 'skipped');
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [4, 3, 3]);
 });
 
 test('뮤즈가 넘긴 요청은 피클 채널에 한 번만 다시 올린다', async () => {
@@ -448,26 +448,38 @@ test('피클이 네이버 로그인 때문에 못 한 이벤트는 실패로 남
   assert.equal(h.store.get(held).status, 'skipped');
 });
 
-test('영상 제출은 뮤즈가 켜져 있으면 뮤즈에게만 보내고 시청은 일반 배정한다', async () => {
+test('영상 제출 필수는 어느 채널에도 게시하지 않고 시청과 선택 제출은 일반 배정한다', async () => {
   const h = splitHarness();
-  h.ctx.ask = async (q) => q.schema.parse(verdict({ videoRequired: q.prompt.includes('영상 공모전') }));
+  h.ctx.ask = async (q) => q.schema.parse(verdict({ videoRequired: q.prompt.includes('영상 파일 필수') }));
   await intake(h.ctx, 'codex', [
-    candidate({ title: '영상 공모전' }),
+    candidate({ title: '영상 파일 필수' }),
     candidate({ title: '유튜브 시청', officialUrl: 'https://example.com/2' }),
+    candidate({ title: '영상 제출 선택', officialUrl: 'https://example.com/3' }),
   ]);
   await execute(h.ctx, 'process', ['drain']);
-  const video = h.store.get('EVT-000001');
-  assert.equal(video.worker, '뮤즈');
-  assert.match(h.slack.messages(SPLIT.뮤즈)[0]!.text!, /커피 기프티콘 \[영상 제출\]/);
-  assert.equal(h.store.get('EVT-000002').worker, '피클');
-  h.slack.reply(SPLIT.뮤즈, video.queue_ts!, IDS.owner, '넘김 파일 첨부 불가');
-  await sync(h.ctx);
-  await publish(h.ctx);
-  assert.equal(h.store.get(video.id).status, 'failed');
-  assert.equal(h.slack.messages(SPLIT.피클).length, 1);
+  assert.equal(h.store.get('EVT-000001').queue_ts, null);
+  assert.deepEqual(h.store.byStatus('queued').map((e) => e.id), ['EVT-000002', 'EVT-000003']);
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [1, 1, 0]);
 });
 
-test('피클만 켜져 있으면 영상, 재시도, 설문까지 모두 피클에게만 보낸다', async () => {
+test('이미 승인됐거나 게시 직전에 중단된 영상 필수 건을 건너뛰고 일반 요청에 한도를 쓴다', async () => {
+  const h = splitHarness();
+  h.ctx.settings.queuePerRun = 1;
+  const video = seed(h, 3);
+  const interrupted = seed(h, 2);
+  const regular = seed(h, 1);
+  h.store.update(video, { video_required: 1, worker: '뮤즈', attempt: 2 });
+  h.store.transition(interrupted, 'publishing', null, { video_required: 1, worker: '피클' });
+  await publish(h.ctx);
+  for (const id of [video, interrupted]) {
+    assert.equal(h.store.get(id).status, 'skipped');
+    assert.equal(h.store.get(id).decision_reason, '영상 제출 필수');
+  }
+  assert.equal(h.store.get(regular).status, 'queued');
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [1, 0, 0]);
+});
+
+test('피클만 켜져 있어도 영상 필수는 제외하고 재시도와 설문은 피클에게 보낸다', async () => {
   const h = splitHarness();
   h.ctx.settings.workerShares.뮤즈 = 0;
   const [video, retried, panel, unable] = [seed(h, 4), seed(h, 3), seed(h, 2), seed(h, 1)] as [string, string, string, string];
@@ -476,27 +488,52 @@ test('피클만 켜져 있으면 영상, 재시도, 설문까지 모두 피클�
   h.store.surveys.register(panel, 'https://panel.example/', '뮤즈');
   await publish(h.ctx);
   await requestSurveys(h.ctx);
-  for (const id of [video, retried, panel, unable]) assert.equal(h.store.get(id).worker, '피클');
+  assert.equal(h.store.get(video).status, 'skipped');
+  for (const id of [retried, panel, unable]) assert.equal(h.store.get(id).worker, '피클');
   assert.equal(h.store.surveys.find(panel)!.worker, '피클');
-  assert.equal(h.slack.messages(SPLIT.피클).length, 5);
-  h.slack.reply(SPLIT.피클, h.store.get(unable).queue_ts!, IDS.pickle, '넘김 영상 제출');
+  const ts = h.store.get(unable).queue_ts!;
+  h.slack.reply(SPLIT.피클, ts, IDS.pickle, '실패 영상 제출 필수');
+  h.slack.reply(SPLIT.피클, ts, IDS.owner, '다시');
   await sync(h.ctx);
   await publish(h.ctx);
-  assert.equal(h.store.get(unable).status, 'failed');
-  assert.equal(h.slack.messages(SPLIT.뮤즈).length + h.slack.messages(SPLIT.버드).length, 0);
+  assert.equal(h.store.get(unable).status, 'skipped');
+  assert.equal(h.store.get(unable).video_required, 1);
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [4, 0, 0]);
 });
 
-test('피클이 뒤늦게 확인한 영상 제출 건을 뮤즈에게 한 번만 넘긴다', async () => {
+test('피클과 뮤즈의 기존 영상 제출 인계와 실패 보고도 다른 채널에 다시 올리지 않는다', async () => {
   const h = splitHarness();
-  const id = seed(h, 1);
+  const pickle = seed(h, 4);
+  const muse = seed(h, 3);
+  const failed = seed(h, 2);
+  const legacy = seed(h, 1);
   await publish(h.ctx);
-  h.slack.reply(SPLIT.피클, h.store.get(id).queue_ts!, IDS.pickle, '넘김 영상 제출');
+  h.slack.reply(SPLIT.피클, h.store.get(pickle).queue_ts!, IDS.pickle, '넘김 영상 제출');
+  h.slack.reply(SPLIT.뮤즈, h.store.get(muse).queue_ts!, IDS.owner, '넘김 영상 제출');
+  h.slack.write(SPLIT.피클, IDS.pickle, `RESULT ${failed} FAILED 영상 제출 불가`);
+  h.slack.write(SPLIT.뮤즈, IDS.owner, `HANDOFF ${legacy} 영상 제출`);
   for (let i = 0; i < 2; i++) {
     await sync(h.ctx);
     await publish(h.ctx);
   }
-  assert.equal(h.store.get(id).worker, '뮤즈');
-  assert.equal(h.slack.messages(SPLIT.뮤즈).length, 1);
+  for (const id of [pickle, muse, failed, legacy]) {
+    assert.equal(h.store.get(id).status, 'skipped');
+    assert.equal(h.store.get(id).video_required, 1);
+  }
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [3, 3, 0]);
+});
+
+test('이전 영상 필수 요청은 다시 명령을 받아도 회차를 올리지 않는다', async () => {
+  const h = splitHarness();
+  const id = seed(h, 1);
+  await publish(h.ctx);
+  h.store.transition(id, 'failed', '파일 첨부 불가', { video_required: 1 });
+  h.slack.reply(SPLIT.피클, h.store.get(id).queue_ts!, IDS.owner, '다시');
+  await sync(h.ctx);
+  await publish(h.ctx);
+  assert.equal(h.store.get(id).status, 'skipped');
+  assert.equal(h.store.get(id).attempt, 1);
+  assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [1, 0, 0]);
 });
 
 test('게시 한도가 좁아도 마감 시각이 재시도와 점수보다 우선하고 미정은 마지막이다', async () => {

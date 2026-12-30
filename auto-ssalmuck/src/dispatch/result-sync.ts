@@ -5,12 +5,16 @@ import type { SlackMessage } from '../shared/slack.ts';
 import { days, hours, slackTs } from '../shared/time.ts';
 import { REJECT_LABEL, type EventRow } from '../types.ts';
 import { isChecked, parseCommand, parseHandoff, parseReply, parseResult, parseSurvey } from './messages.ts';
-import { channelOf, isActive } from './publisher.ts';
+import { channelOf } from './publisher.ts';
 import { registerIfPanel, syncSurveys } from './surveys.ts';
 
 type Outcome = 'done' | 'reposted';
 
-const canHandOver = (event: EventRow): boolean => event.worker !== null && event.worker !== '피클';
+function skipVideo(ctx: Context, event: EventRow, note: string): boolean {
+  if (!event.video_required && !/^(?:동)?영상\s*(?:제출|제작)(?:\s*(?:필수|불가))?$/.test(note.normalize('NFC'))) return false;
+  if (canTransition(event.status, 'skipped')) ctx.store.transition(event.id, 'skipped', '영상 제출 필수', { video_required: 1 });
+  return true;
+}
 
 function resultOf(event: EventRow, text: string): Omit<NonNullable<ReturnType<typeof parseResult>>, 'id'> | null {
   if (parseCommand(text) === 'applied') return { outcome: 'applied', note: '' };
@@ -22,15 +26,11 @@ function resultOf(event: EventRow, text: string): Omit<NonNullable<ReturnType<ty
   return null;
 }
 
-function handOver(ctx: Context, event: EventRow): Outcome {
-  const current = ctx.store.get(event.id);
-  if (current.status !== 'queued' || !canHandOver(current)) return 'done';
-  if (current.video_required) {
-    ctx.store.transition(event.id, 'failed', '영상 제출 불가');
-    return 'done';
-  }
+function handOver(ctx: Context, event: EventRow, note: string): Outcome {
+  if (skipVideo(ctx, event, note)) return 'done';
+  if (event.status !== 'queued' || !event.worker || event.worker === '피클') return 'done';
   ctx.store.transition(event.id, 'approved', null, { worker: '피클', queue_ts: null });
-  ctx.log(`${event.id} ${current.worker} 요청을 피클에게 넘김`);
+  ctx.log(`${event.id} ${event.worker} 요청을 피클에게 넘김`);
   return 'reposted';
 }
 
@@ -42,20 +42,11 @@ function applyCheck(ctx: Context, event: EventRow, request: SlackMessage | undef
 
 function applyWorker(ctx: Context, event: EventRow, reply: SlackMessage): Outcome {
   const handoff = parseReply(reply.text ?? '');
-  if (handoff?.kind === 'handoff') {
-    if (event.worker && event.worker !== '뮤즈' && handoff.note === '영상 제출' && ctx.store.get(event.id).status === 'queued') {
-      if (!isActive(ctx, '뮤즈')) {
-        ctx.store.transition(event.id, 'failed', '영상 제출 불가', { video_required: 1 });
-        return 'done';
-      }
-      ctx.store.transition(event.id, 'approved', '영상 제출', { worker: '뮤즈', video_required: 1, queue_ts: null });
-      return 'reposted';
-    }
-    return handOver(ctx, event);
-  }
+  if (handoff?.kind === 'handoff') return handOver(ctx, ctx.store.get(event.id), handoff.note);
   const result = resultOf(event, reply.text ?? '');
   if (!result) return 'done';
   const current = ctx.store.get(event.id);
+  if (result.outcome !== 'applied' && skipVideo(ctx, current, result.note)) return 'done';
   const note = result.note || null;
   const target = result.outcome;
   if (current.status === target) {
@@ -76,6 +67,7 @@ function applyOwner(ctx: Context, event: EventRow, reply: SlackMessage): Outcome
   const target = command === 'retry' ? 'approved' : command;
   if (!canTransition(current.status, target)) return 'done';
   if (command === 'retry') {
+    if (skipVideo(ctx, current, current.decision_reason ?? '')) return 'done';
     ctx.store.transition(event.id, 'approved', '사용자가 다시 요청', {
       attempt: current.attempt + 1,
       queue_ts: null,
@@ -116,10 +108,14 @@ async function syncEvent(ctx: Context, event: EventRow, requests: Map<string, Sl
 }
 
 function syncHandoffs(ctx: Context, posted: SlackMessage[]): void {
-  const handed = posted.flatMap((m) => ({ id: parseHandoff(m.text ?? ''), ts: m.ts }));
+  const handed = posted.flatMap((m) => {
+    const handoff = parseHandoff(m.text ?? '');
+    return handoff ? [{ ...handoff, ts: m.ts }] : [];
+  });
+  if (!handed.length) return;
   for (const event of ctx.store.byStatus('queued')) {
-    if (!canHandOver(event) || !handed.some((h) => h.id === event.id && h.ts > (event.queue_ts ?? '0'))) continue;
-    handOver(ctx, event);
+    const handoff = handed.find((h) => h.id === event.id && h.ts > (event.queue_ts ?? '0'));
+    if (handoff) handOver(ctx, event, handoff.note);
   }
 }
 

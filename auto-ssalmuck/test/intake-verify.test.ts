@@ -65,6 +65,15 @@ async function judged(over: Partial<Verdict>, from = {}): Promise<string> {
   return h.store.get('EVT-000001').status;
 }
 
+test('영상 제출은 제출처와 무관하게 제외하고 필수 여부와 제출처가 어긋나도 놓치지 않는다', async () => {
+  assert.equal(await judged({ eventKind: 'restaurant_trial', videoRequired: true, videoPlace: 'social' }), 'rejected');
+  assert.equal(await judged({ eventKind: 'restaurant_trial', videoRequired: true, videoPlace: 'blog' }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', videoRequired: true, videoPlace: 'file' }), 'rejected');
+  assert.equal(await judged({ videoRequired: true, videoPlace: 'none' }), 'rejected');
+  assert.equal(await judged({ eventKind: 'product_trial', videoRequired: false, videoPlace: 'blog', taxBurden: 'none' }), 'rejected');
+  assert.equal(await judged({ verdict: 'human', reason: '영상 시청 후 댓글 작성, 영상 제출 선택' }), 'approved');
+});
+
 test('조건을 모두 채운 이벤트만 통과한다', async () => {
   assert.equal(await judged({}), 'approved');
   assert.equal(await judged({ humanSteps: ['captcha'] }), 'approved');
@@ -77,13 +86,9 @@ test('조건을 모두 채운 이벤트만 통과한다', async () => {
   assert.equal(await judged({ verdict: 'human' }), 'approved');
   assert.equal(await judged({ humanSteps: ['sns_activity'] }), 'rejected');
   assert.equal(await judged({ humanSteps: ['sns_activity'], rejectReasons: ['naver_login'] }), 'rejected');
-  assert.equal(await judged({ eventKind: 'restaurant_trial', videoRequired: true, videoPlace: 'social' }), 'rejected');
-  assert.equal(await judged({ eventKind: 'restaurant_trial', videoRequired: true, videoPlace: 'blog' }), 'approved');
-  assert.equal(await judged({ videoRequired: true, videoPlace: 'file' }), 'approved');
   assert.equal(await judged({ rejectReasons: ['out_of_area'] }), 'rejected');
   assert.equal(await judged({ verdict: 'human', rewardKind: 'cash', prize: '좌담회 참석 사례비 80,000원', rejectReasons: ['attendance_required'] }), 'rejected');
   assert.equal(await judged({ verdict: 'reject', rejectReasons: ['naver_login'] }), 'rejected');
-  assert.equal(await judged({ videoRequired: true, videoPlace: 'file', rejectReasons: ['naver_login'] }), 'rejected');
   assert.equal(await judged({}, { loginProvider: '네이버' }), 'rejected');
   assert.equal(await judged({}, { loginProvider: '카카오 또는 네이버' }), 'approved');
   assert.equal(await judged({ verdict: 'reject', rejectReasons: ['naver_login', 'extra_cost'] }), 'rejected');

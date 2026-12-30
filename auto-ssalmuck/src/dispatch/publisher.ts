@@ -16,17 +16,13 @@ const postsSince = async (ctx: Context, channel: string, age: number): Promise<S
 export const channelOf = (ctx: Context, event: EventRow): string =>
   event.worker ? ctx.ids.workerQueue[event.worker] : ctx.ids.queue;
 
-export const isActive = (ctx: Context, worker: Worker): boolean => ctx.settings.workerShares[worker] > 0;
-
-function nextWorker(ctx: Context): Worker {
-  const assigned = ctx.store.assignedToday();
+export function activeWorker(ctx: Context, preferred: Worker | null): Worker {
   const shares = ctx.settings.workerShares;
+  if (preferred && shares[preferred] > 0) return preferred;
+  const assigned = ctx.store.assignedToday();
   const load = (worker: Worker): number => assigned[worker] / shares[worker];
-  return WORKERS.filter((worker) => isActive(ctx, worker)).reduce((least, worker) => (load(worker) < load(least) ? worker : least));
+  return WORKERS.filter((worker) => shares[worker] > 0).reduce((least, worker) => (load(worker) < load(least) ? worker : least));
 }
-
-export const activeWorker = (ctx: Context, preferred: Worker | null): Worker =>
-  preferred && isActive(ctx, preferred) ? preferred : nextWorker(ctx);
 
 async function redistribute(ctx: Context): Promise<void> {
   const unassigned = ctx.store.byStatus('queued').filter((e) => e.worker === null);
@@ -77,10 +73,16 @@ async function publishQueue(ctx: Context): Promise<void> {
   const room = Math.min(ctx.settings.queuePerRun, remainingToday(ctx), free);
   const ready = ctx.store
     .byStatus('approved')
-    .filter((e) => !expiresTooSoon(e.deadline_at ? new Date(e.deadline_at) : null, ctx.now(), ctx.settings.minHoursLeft))
+    .filter((event) => {
+      if (event.video_required) {
+        ctx.store.transition(event.id, 'skipped', '영상 제출 필수');
+        return false;
+      }
+      return !expiresTooSoon(event.deadline_at ? new Date(event.deadline_at) : null, ctx.now(), ctx.settings.minHoursLeft);
+    })
     .sort((a, b) => byDeadline(a, b) || Number(b.attempt > 1) - Number(a.attempt > 1) || (b.score ?? 0) - (a.score ?? 0));
   for (const event of ready.slice(0, room)) {
-    ctx.store.transition(event.id, 'publishing', null, { worker: activeWorker(ctx, event.video_required ? '뮤즈' : event.worker) });
+    ctx.store.transition(event.id, 'publishing', null, { worker: activeWorker(ctx, event.worker) });
     await deliver(ctx, ctx.store.get(event.id));
   }
 }

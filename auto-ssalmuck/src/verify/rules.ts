@@ -37,6 +37,7 @@ export interface Decision {
   deadline: Date | null;
   winnerCount: number | null;
   requiredInfo: InfoField[];
+  videoRequired: boolean;
 }
 
 function tier(value: number, steps: readonly (readonly [number, number])[]): number {
@@ -68,6 +69,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
     deadline,
     winnerCount,
     requiredInfo,
+    videoRequired: verdict.videoRequired || verdict.videoPlace !== 'none',
     score: scoreOf({ winnerCount, fieldCount: requiredInfo.length, prizeValueWon: verdict.prizeValueWon, deadline, now }),
   };
   const note = verdict.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -82,7 +84,7 @@ export function decide(event: EventRow, verdict: Verdict, now: Date, minHoursLef
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'baby_product') rejects.push('유아용품');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'sample') rejects.push('샘플/견본');
   if (verdict.eventKind !== 'restaurant_trial' && verdict.rewardKind === 'book') rejects.push('책');
-  if (verdict.videoPlace === 'social') rejects.push('블로그 밖 영상 게시');
+  if (base.videoRequired) rejects.push('영상 제출 필수');
   if (!safeDestination(event.canonical_url) || !safeDestination(verdict.entryUrl ?? event.canonical_url)) rejects.push('의심스러운 응모 주소');
   if (!confirmed) {
     const organizer = (verdict.organizer || event.organizer).trim();

@@ -60,7 +60,7 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
   const status = twin ? 'rejected' : decision.status;
   ctx.store.transition(event.id, status, twin ? `${twin.id} 와 같은 신청서` : decision.reason, {
     official_source: verdict.officialConfirmed ? verdict.officialSource : null,
-    video_required: Number(verdict.videoRequired),
+    video_required: Number(decision.videoRequired),
     entry_url: verdict.entryUrl ?? event.canonical_url,
     score: decision.score,
     deadline_at: decision.deadline?.toISOString() ?? null,

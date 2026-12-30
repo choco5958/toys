@@ -25,7 +25,7 @@ export function queueMessage(event: EventRow): string {
   const link = escapeText(event.canonical_url).replaceAll('|', '%7C');
   const restriction = event.official_source ? '' : ' [공식 미확인 · 전화번호만 허용]';
   const prize = escapeText(clip(event.prize, 50));
-  return `${opening(event)}<${link}|${escapeText(clip(event.title, 40))}>${shortDeadline(event)} · ${prize}${event.video_required ? ' [영상 제출]' : ''}${restriction}`;
+  return `${opening(event)}<${link}|${escapeText(clip(event.title, 40))}>${shortDeadline(event)} · ${prize}${restriction}`;
 }
 
 export function findPosted(messages: SlackMessage[], managerId: string, event: EventRow): string | null {
@@ -45,11 +45,12 @@ export function parseResult(text: string): { id: string; outcome: PickleOutcome;
 
 const firstLine = (text: string): string => plainText(text).split('\n')[0]!.replace(/`/g, '').trim();
 
-const idAfter = (word: string, text: string): string | null =>
-  new RegExp(`^${word} (EVT-\\d{6,})(?:\\s|$)`).exec(firstLine(text))?.[1] ?? null;
+export const parseStart = (text: string): string | null => /^START (EVT-\d{6,})(?:\s|$)/.exec(firstLine(text))?.[1] ?? null;
 
-export const parseStart = (text: string): string | null => idAfter('START', text);
-export const parseHandoff = (text: string): string | null => idAfter('HANDOFF', text);
+export function parseHandoff(text: string): { id: string; note: string } | null {
+  const match = /^HANDOFF (EVT-\d{6,})(?:\s+(.*))?$/.exec(firstLine(text));
+  return match ? { id: match[1]!, note: (match[2] ?? '').slice(0, 200) } : null;
+}
 
 const SURVEY_OUTCOME: Record<string, SurveyOutcome> = { DONE: 'done', NONE: 'none', STOP: 'stop' };
 

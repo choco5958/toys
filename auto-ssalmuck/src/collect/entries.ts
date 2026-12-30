@@ -15,7 +15,13 @@ const OTHER_CHANNELS = /블로그|트위터|\bX\b|유튜브/;
 const SKIP_WORDS = /(?:카카오|카톡|플친)[^,.]{0,12}(?:채널|친구)\s*추가|플러스\s*친구|팔로우|팔로잉|팔로워|페이스북|스레드|앱\s*(?:설치|다운)|재학생|임산부/;
 const CLOSED_WORDS = /지난\s*이벤트|이벤트\s*종료|모집\s*마감|마감됨|종료됨/;
 
-export const worthChecking = (text: string): boolean => !SKIP_WORDS.test(text) && (!INSTAGRAM_WORDS.test(text) || OTHER_CHANNELS.test(text)) && !CLOSED_WORDS.test(text);
+// 선택지나 예외가 있는 문구는 공식 페이지 검수에서 판단한다.
+const REQUIRED_VIDEO = /(?:영상|숏폼|쇼츠|릴스|네이버\s*클립)\s*(?:파일|링크|URL)?\s*(?:제출|첨부|업로드|게시|삽입|포함)\s*필수/i;
+const POSSIBLE_CHOICE = /선택|또는|혹은|택\s*1|사진\s*[/·]|필수\s*(?:아|가\s*아|없)/;
+
+export const worthChecking = (text: string): boolean =>
+  !SKIP_WORDS.test(text) && (!INSTAGRAM_WORDS.test(text) || OTHER_CHANNELS.test(text)) && !CLOSED_WORDS.test(text)
+  && (!REQUIRED_VIDEO.test(text) || POSSIBLE_CHOICE.test(text));
 
 export function resolve(href: string, base: string): URL | null {
   try {
