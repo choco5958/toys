@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_status ON events(status);
+CREATE INDEX IF NOT EXISTS events_deadline_status_created ON events(deadline_at, status, created_at);
+CREATE INDEX IF NOT EXISTS events_created ON events(created_at);
 
 CREATE TABLE IF NOT EXISTS event_links (
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,

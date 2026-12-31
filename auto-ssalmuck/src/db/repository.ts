@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { kstDate, kstDayStart } from '../shared/time.ts';
-import { canonicalize, formKey } from '../shared/url.ts';
+import { days, kstDate, kstDayStart, UNDATED_EVENT_WINDOW } from '../shared/time.ts';
+import { canonicalize, formConflict, formKey } from '../shared/url.ts';
 import { watchUrl } from '../shared/youtube.ts';
 import type { EventRow, InfoField, Status, Worker } from '../types.ts';
 import { Learning } from './learning.ts';
@@ -161,20 +161,21 @@ export class Store {
   }
 
   add(event: NewEvent): { id: string; created: boolean } {
-    const print = fingerprint(event.organizer, event.title, event.deadline);
     return this.atomic(() => {
       const at = this.stamp();
       const existing = this.all<{ id: string }>(
-        'SELECT id FROM events WHERE canonical_url = ? OR fingerprint = ? LIMIT 1', event.canonicalUrl, print,
+        'SELECT id FROM events WHERE canonical_url = ?', event.canonicalUrl,
       )[0] ?? this.matchLink(event.canonicalUrl) ?? this.openTwin(event);
       const id = existing?.id ?? this.nextId();
       if (!existing) {
+        const print = fingerprint(event.organizer, event.title, event.deadline);
+        const uniquePrint = this.db.prepare('SELECT 1 FROM events WHERE fingerprint = ?').get(print) ? `${print}:${id}` : print;
         this.db
           .prepare(
             "INSERT INTO events (id, title, organizer, canonical_url, fingerprint, prize, winner_count, deadline_at, required_info, login_provider, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'found', ?, ?)",
           )
           .run(
-            id, event.title, event.organizer, event.canonicalUrl, print, event.prize, event.winnerCount,
+            id, event.title, event.organizer, event.canonicalUrl, uniquePrint, event.prize, event.winnerCount,
             event.deadline?.toISOString() ?? null, JSON.stringify(event.requiredInfo), event.loginProvider, at, at,
           );
         this.indexLink(id, 'canonical', event.canonicalUrl);
@@ -200,7 +201,7 @@ export class Store {
       `SELECT e.id FROM event_links l JOIN events e ON e.id = l.event_id
        WHERE l.link_key = ? AND e.id <> ?
          AND ((? AND l.role = 'canonical') OR
-              (e.status NOT IN ('found','rejected') AND (e.deadline_at IS NULL OR e.deadline_at >= ?)))
+              (e.status NOT IN ('found','rejected') AND (e.deadline_at IS NULL OR e.deadline_at > ?)))
        LIMIT 1`,
       linkKey(url), exceptId ?? '', Number(!exceptId), this.stamp(),
     )[0];
@@ -223,16 +224,30 @@ export class Store {
     });
   }
 
+  twinCandidates(deadline: Date | null, statuses?: readonly Status[]) {
+    const now = this.now();
+    if (deadline && deadline <= now) return [];
+    const recent = new Date(now.getTime() - UNDATED_EVENT_WINDOW).toISOString();
+    const start = deadline && kstDayStart(deadline);
+    const range = start
+      ? '(deadline_at >= ? AND deadline_at < ? AND deadline_at > ?) OR (deadline_at IS NULL AND created_at >= ?)'
+      : 'created_at >= ? AND (deadline_at IS NULL OR deadline_at > ?)';
+    const args = start
+      ? [start.toISOString(), new Date(start.getTime() + days(1)).toISOString(), now.toISOString(), recent]
+      : [recent, now.toISOString()];
+    const filter = statuses ? `AND status IN (${statuses.map(() => '?').join(',')})` : '';
+    const query = this.db.prepare(`SELECT id, title, organizer, canonical_url, entry_url, deadline_at, prize FROM events WHERE (${range}) ${filter}`);
+    return query.iterate(...args, ...(statuses ?? [])) as Iterable<Pick<EventRow, 'id' | 'title' | 'organizer' | 'canonical_url' | 'entry_url' | 'deadline_at' | 'prize'>>;
+  }
+
   private openTwin(event: NewEvent): { id: string } | undefined {
     const title = normalize(event.title);
     const organizer = normalize(event.organizer);
     if (!title || !organizer) return undefined;
-    return this.all<{ id: string; title: string; organizer: string; deadline_at: string | null }>(
-      'SELECT id, title, organizer, deadline_at FROM events WHERE deadline_at IS NULL OR deadline_at >= ?', this.stamp(),
-    ).find((row) =>
-      normalize(row.title) === title
-      && normalize(row.organizer) === organizer
-      && (!event.deadline || !row.deadline_at || kstDate(new Date(row.deadline_at)) === kstDate(event.deadline)));
+    for (const row of this.twinCandidates(event.deadline)) {
+      if (normalize(row.title) === title && normalize(row.organizer) === organizer && !formConflict(row, { canonical_url: event.canonicalUrl })) return row;
+    }
+    return undefined;
   }
 
   introducedAt(id: string): string[] {
