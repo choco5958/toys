@@ -65,7 +65,7 @@ pnpm test
 
 - SSH 별칭 `n100`으로 로그인할 수 있고 로컬과 서버 양쪽에 `rsync`가 있어야 합니다.
 - 서버는 사용자 단위 systemd, NVM 아래의 Node.js, pnpm, 인증된 `codex`와 `claude` CLI를 사용합니다. 로그인 셸과 서비스가 보는 실행 경로가 다를 수 있으므로 [시작 스크립트](deploy/start.sh)를 확인합니다.
-- `CHROMIUM_BIN`을 채우면 네이버폼, 스크립트로 그리는 폼(walla, tally, typeform), 글이 거의 없는 HTTPS 페이지를 Chromium으로 열어 검수합니다. 한 번에 두 개까지 엽니다. 네이버 신청을 사용하면 별도 로그인 세션도 필요합니다. 서버 작업 디렉터리는 `~/auto-ssalmuck`입니다.
+- `CHROMIUM_BIN`을 채우면 네이버폼, 스크립트로 그리는 폼(walla, tally, typeform), 글이 거의 없는 HTTPS 페이지를 Chromium으로 열어 검수합니다. 한 실행에서 한 번에 두 개까지 엽니다. 브라우저에서 최종 주소가 HTTP 조회 결과와 달라지거나 정상 응답을 확인하지 못한 화면은 공식 근거로 쓰지 않습니다. 네이버 신청을 사용하면 별도 로그인 세션도 필요합니다. 서버 작업 디렉터리는 `~/auto-ssalmuck`입니다.
 - `.env`가 없으면 배포가 타이머 등록 전에 멈춥니다. 최초 설치 시 [환경 변수 예시](deploy/.env.example)를 참고해 서버의 `~/auto-ssalmuck/.env`를 준비합니다. 기존 파일을 예시로 덮어쓰지 않습니다.
 
 | 설정 | 입력할 값 |

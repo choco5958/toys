@@ -29,7 +29,17 @@ interface Reply {
   id?: number;
   method?: string;
   params?: { message?: string };
-  result?: { result?: { value?: unknown }; data?: string; cookies?: Cookie[]; root?: { nodeId: number }; nodeId?: number };
+  result?: {
+    result?: { value?: unknown };
+    frameId?: string;
+    errorText?: string;
+    isDownload?: boolean;
+    executionContextId?: number;
+    data?: string;
+    cookies?: Cookie[];
+    root?: { nodeId: number };
+    nodeId?: number;
+  };
 }
 
 export class Tab {

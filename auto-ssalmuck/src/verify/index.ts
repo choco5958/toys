@@ -29,13 +29,13 @@ function describe(event: EventRow, introducedAt: string[]): string {
 
 const CLOSED_FORM = /더\s*이상\s*응답을\s*(?:받지|제출할 수 없)|(?:설문|폼|응답|신청|접수)(?:의)?\s*(?:기간)?(?:이|가)\s*(?:종료|마감)되었|no longer accepting responses/i;
 
-async function checkExternalForm(ctx: Context, pages: PageFacts[], source: string, entry: string, requireNotice: boolean) {
+async function checkExternalForm(readPage: Context['readPage'], pages: PageFacts[], source: string, entry: string, requireNotice: boolean) {
   if (!safeDestination(source) || !safeDestination(entry) || isEventhouse(source) || isEventhouse(entry)) return 'mismatch';
   if (isFormUrl(new URL(source))) return 'unknown';
   const externalForm = isFormUrl(new URL(entry));
   if (!requireNotice && !externalForm && new URL(entry).origin === new URL(source).origin) return 'confirmed';
   const noticeUrl = readableUrl(source);
-  const notice = sameDestination(noticeUrl, pages[0]?.url ?? '') ? pages : await inspectPages(ctx.readPage, noticeUrl);
+  const notice = sameDestination(noticeUrl, pages[0]?.url ?? '') ? pages : await inspectPages(readPage, noticeUrl);
   const first = notice[0];
   if (!first || isFormUrl(new URL(first.url)) || new URL(first.url).origin !== new URL(noticeUrl).origin) return 'unknown';
   if (requireNotice && (!sameDestination(noticeUrl, first.url) || /\/(?:log-?in|sign-?in|auth)(?:\/|\.|$)/i.test(new URL(first.url).pathname))) return 'unknown';
@@ -57,7 +57,17 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     return;
   }
   const catalog = isEventhouse(event.canonical_url);
-  const pages = catalog ? [] : await inspectPages(ctx.readPage, event.canonical_url);
+  const blocked: string[] = [];
+  const readPage: Context['readPage'] = async (url) => {
+    const page = await ctx.readPage(url);
+    if (page.kind === 'blocked') blocked.push(url);
+    return page;
+  };
+  const pages = catalog ? [] : await inspectPages(readPage, event.canonical_url);
+  if (blocked.includes(readableUrl(event.canonical_url))) {
+    ctx.store.transition(event.id, 'rejected', '응모 페이지 접속 차단', { official_source: null });
+    return;
+  }
   if (isYoutube(event.canonical_url) && youtubeResting(ctx.store, ctx.now())) return;
   const first = pages[0];
   if (first && isFormUrl(new URL(first.url)) && CLOSED_FORM.test(first.text)) {
@@ -79,9 +89,14 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     verdict.rejectReasons.push('expired');
   }
   if (verdict.officialConfirmed && verdict.officialSource) {
-    const evidence = await checkExternalForm(ctx, pages, verdict.officialSource, entry, catalog || recheck);
+    const evidence = await checkExternalForm(readPage, pages, verdict.officialSource, entry, catalog || recheck);
     if (evidence === 'mismatch') verdict.rejectReasons.push('impersonation');
     if (evidence !== 'confirmed') verdict.officialConfirmed = false;
+  }
+  if (blocked.some((url) => sameDestination(readableUrl(entry), url) ||
+      (verdict.officialSource && sameDestination(readableUrl(verdict.officialSource), url)))) {
+    verdict.officialConfirmed = false;
+    verdict.humanSteps.push('uncertain');
   }
   const decision = decide(event, verdict, ctx.now(), ctx.settings.minHoursLeft, isReadable(pages));
   const twin = decision.status === 'rejected' ? undefined : ctx.store.matchLink(entry, event.id)

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mayConnect } from '../src/shared/gate.ts';
+import { createProbe } from '../src/shared/net.ts';
 import { limited, reachToRender, withRender } from '../src/shared/render.ts';
 import { extractFacts, inspectPages } from '../src/verify/page.ts';
 
@@ -40,11 +41,45 @@ test('응모 링크를 한 단계 따라가고 막힌 주소는 건너뛴다', a
 test('네이버폼만 렌더링하고 실패하면 원래 내용을 쓴다', async () => {
   const original = '원본 '.repeat(100);
   const read = async (url: string) => ({ kind: 'open' as const, finalUrl: url, body: original });
-  const rendered = withRender(read, async () => '그린 화면');
+  const rendered = withRender(read, async (finalUrl) => ({ finalUrl, status: 200, body: '그린 화면' }));
   assert.equal((await rendered('https://form.naver.com/response/x') as { body: string }).body, '그린 화면');
   assert.equal((await rendered('https://form.naver.com.evil.test/x') as { body: string }).body, original);
   const broken = withRender(read, async () => { throw new Error('실패'); });
   assert.equal((await broken('https://form.naver.com/response/x') as { body: string }).body, original);
+});
+
+test('HTTP 이동을 마친 실제 주소에서 그린 공지만 읽고 상대 응모 링크도 그 주소를 기준으로 찾는다', async () => {
+  const start = 'https://short.example/link';
+  const notice = 'https://brand.example/events/notice';
+  const entry = 'https://brand.example/events/apply';
+  const read = createProbe(async (url) => {
+    if (url.href === start) return { status: 302, location: notice };
+    return { status: 200, location: null, body: url.href === entry ? '<input name="phone">' : '<div></div>' };
+  });
+  const pages = await inspectPages(withRender(read, async (finalUrl) => ({
+    finalUrl, status: 200, body: '<a href="apply">응모하기</a>',
+  })), start);
+  assert.deepEqual(pages.map((page) => page.url), [notice, entry]);
+  assert.deepEqual(pages[1]!.controls, ['phone']);
+});
+
+test('브라우저가 다른 주소로 이동하거나 오류 화면을 표시하면 원본도 렌더링 결과도 근거로 쓰지 않는다', async () => {
+  const notice = 'https://brand.example/news?event=1';
+  const body = '<a href="https://tally.so/r/form">응모하기</a>';
+  const read = createProbe(async () => ({ status: 200, location: null, body }));
+  for (const finalUrl of [
+    'https://other.example/news?event=1', 'https://brand.example/login', 'https://brand.example/news?event=2',
+    `${notice}#/other`, 'https://user@brand.example/news?event=1', 'http://brand.example/news?event=1',
+    'https://127.0.0.1/', 'chrome-error://chromewebdata/', 'about:blank',
+  ]) {
+    const probe = withRender(read, async () => ({ finalUrl, status: 200, body }));
+    assert.deepEqual(await inspectPages(probe, notice), [], finalUrl);
+  }
+  for (const status of [0, 403, 500]) {
+    const probe = withRender(read, async (finalUrl) => ({ finalUrl, status, body }));
+    assert.deepEqual(await inspectPages(probe, notice), []);
+  }
+  assert.deepEqual(await inspectPages(withRender(read, async () => null), notice), []);
 });
 
 test('긴 페이지 맨 아래의 제세공과금 문구도 뽑는다', () => {
@@ -63,6 +98,8 @@ test('유튜브 영상은 채널과 설명란, 설명란의 응모 폼을 읽는
 
 test('네이버폼, 스크립트로 그리는 폼, 글이 거의 없는 페이지만 브라우저로 연다', () => {
   assert.equal(reachToRender('https://form.naver.com/response/abc', undefined), 'naver');
+  assert.equal(reachToRender('http://form.naver.com/response/abc', undefined), null);
+  assert.equal(reachToRender('https://user@form.naver.com/response/abc', undefined), null);
   assert.equal(reachToRender('https://walla.my/v/abc', `<p>${'가'.repeat(300)}</p>`), 'web');
   assert.equal(reachToRender('https://example.com/event', '<div id="root"></div>'), 'web');
   assert.equal(reachToRender('https://example.com/event', `<p>${'가'.repeat(300)}</p>`), null);
@@ -79,7 +116,7 @@ test('브라우저는 정한 수까지만 함께 열고 실패해도 자리를 �
     await new Promise((resolve) => setTimeout(resolve, 5));
     running--;
     if (url === '2') throw new Error('실패');
-    return url;
+    return { finalUrl: url, status: 200, body: '완료' };
   }, 2);
   const results = await Promise.allSettled(['1', '2', '3', '4', '5'].map((url) => render(url, 'web')));
   assert.equal(peak, 2);

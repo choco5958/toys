@@ -15,7 +15,6 @@ export function mayConnect(target: string): { host: string; port: number } | nul
   return { host, port: 443 };
 }
 
-// 브라우저의 모든 연결을 받아 이름을 푼 뒤의 실제 주소까지 검사하고, 공개 주소의 HTTPS 만 이어 준다.
 export async function openGate(): Promise<Gate> {
   const sockets = new Set<Socket>();
   const server = createServer((_, res) => res.writeHead(403).end());
