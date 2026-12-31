@@ -49,7 +49,6 @@ const STEP_COST: Partial<Record<HumanStep, number>> = {
 const UNOFFICIAL_COST = 5;
 const PANEL_SCORE = 45;
 
-// 워커의 시간이 많이 드는 응모일수록 점수를 깎는다. 가입하면 계속 적립되는 설문 패널은 따로 고정 점수를 준다.
 export function worthOf(base: number, verdict: Pick<Verdict, 'humanSteps' | 'eventKind'>, confirmed: boolean): number {
   if (verdict.eventKind === 'survey_panel') return PANEL_SCORE;
   const cost = [...new Set(verdict.humanSteps)].reduce((sum, step) => sum + (STEP_COST[step] ?? 0), 0);

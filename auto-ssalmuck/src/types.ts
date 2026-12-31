@@ -152,6 +152,7 @@ export interface EventRow {
   official_source: string | null;
   entry_url: string | null;
   video_required: number;
+  express: number;
   attempt: number;
   verify_attempts: number;
   worker: Worker | null;

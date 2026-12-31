@@ -572,6 +572,62 @@ test('밀린 요청이 많으면 점수가 높은 것만 정한 수까지 더 �
   assert.equal(h.store.get(good[3]!).status, 'approved');
 });
 
+test('일반 게시와 긴급 게시가 겹쳐도 마감된 대기를 포함해 절대 상한을 지킨다', async () => {
+  const h = harness();
+  Object.assign(h.ctx.settings, { rampUpDays: 0, dailyLimit: 200, queuePerRun: 200, minOutstanding: 100, maxOutstanding: 100, expressPerDay: 10 });
+  const first = Array.from({ length: 95 }, (_, i) => seed(h, i + 1));
+  await publish(h.ctx);
+  h.store.update(first[0]!, { deadline_at: new Date(+h.ctx.now() - hours(1)).toISOString() });
+  for (let i = 96; i <= 105; i++) seed(h, i);
+  await publish(h.ctx);
+  await publish(h.ctx);
+  assert.equal(h.store.byStatus('queued').length, 100);
+  assert.equal(h.store.byStatus('approved').length, 5);
+  assert.equal(h.slack.messages(IDS.queue).length, 100);
+});
+
+test('일반 고득점 요청은 긴급 한도를 쓰지 않고 응답이 유실된 긴급 요청은 복구 시 한 번만 센다', async () => {
+  const h = harness();
+  Object.assign(h.ctx.settings, { rampUpDays: 0, minOutstanding: 1, expressPerDay: 1, expressScore: 60 });
+  seed(h, 90);
+  await publish(h.ctx);
+  const urgent = seed(h, 80);
+  const waiting = seed(h, 70);
+  h.slack.failNextPost = 'after';
+  await assert.rejects(publish(h.ctx), /응답 유실/);
+  assert.equal(h.store.expressToday(), 0);
+  await publish(h.ctx);
+  assert.equal(h.store.expressToday(), 1);
+  assert.equal(h.store.get(urgent).status, 'queued');
+  assert.equal(h.store.get(waiting).status, 'approved');
+  assert.equal(h.slack.messages(IDS.queue).length, 2);
+  h.advance(hours(15));
+  await publish(h.ctx);
+  assert.equal(h.store.get(waiting).status, 'queued');
+  assert.equal(h.store.expressToday(), 1);
+});
+
+test('같은 이벤트를 긴급 재게시해도 매회 일일 한도를 차감한다', async () => {
+  const h = harness();
+  Object.assign(h.ctx.settings, { rampUpDays: 0, minOutstanding: 4, expressPerDay: 2 });
+  for (let i = 1; i <= 4; i++) seed(h, i);
+  h.ctx.settings.queuePerRun = 4;
+  h.ctx.settings.dailyLimit = 20;
+  await publish(h.ctx);
+  const id = seed(h, 80);
+  await publish(h.ctx);
+  for (let i = 0; i < 2; i++) {
+    const ts = h.store.get(id).queue_ts!;
+    h.slack.reply(IDS.queue, ts, IDS.pickle, '실패 일시 오류');
+    h.slack.reply(IDS.queue, ts, IDS.owner, '다시');
+    await sync(h.ctx);
+    await publish(h.ctx);
+  }
+  assert.equal(h.store.expressToday(), 2);
+  assert.equal(h.store.get(id).status, 'approved');
+  assert.equal(h.slack.messages(IDS.queue).length, 6);
+});
+
 test('자리가 없어도 마감이 임박한 건은 건너뛴 것으로 정리한다', async () => {
   const h = harness();
   Object.assign(h.ctx.settings, { rampUpDays: 0, minOutstanding: 1, expressPerDay: 0 });

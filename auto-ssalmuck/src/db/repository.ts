@@ -28,6 +28,7 @@ const ALLOWED: Record<Status, readonly Status[]> = {
 
 export class InvalidTransitionError extends Error {}
 
+const EXPRESS = '긴급 게시';
 export const SOURCE_REVIEW = '공식 공지 재탐색';
 export const MISSING_SOURCE = '공식 출처 미확인으로 개인정보 입력 제한';
 
@@ -91,12 +92,18 @@ export class Store {
     this.surveys = new Surveys(this.db, now);
     this.wins = new Wins(this.db, now);
     this.db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-    const columns = this.all<{ name: string }>('PRAGMA table_info(events)');
-    if (!columns.some((c) => c.name === 'video_required')) this.db.exec('ALTER TABLE events ADD COLUMN video_required INTEGER NOT NULL DEFAULT 0');
-    if (!this.all<{ name: string }>('PRAGMA table_info(feed_items)').some((c) => c.name === 'outcome')) this.db.exec('ALTER TABLE feed_items ADD COLUMN outcome TEXT');
-    for (const name of ['worker', 'official_source', 'entry_url']) {
-      if (!columns.some((c) => c.name === name)) this.db.exec(`ALTER TABLE events ADD COLUMN ${name} TEXT`);
-    }
+    this.atomic(() => {
+      const hasColumn = this.db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?');
+      for (const name of ['video_required', 'express']) {
+        if (!hasColumn.get('events', name)) this.db.exec(`ALTER TABLE events ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+      }
+      for (const name of ['worker', 'official_source', 'entry_url']) {
+        if (!hasColumn.get('events', name)) this.db.exec(`ALTER TABLE events ADD COLUMN ${name} TEXT`);
+      }
+      if (!hasColumn.get('feed_items', 'outcome')) this.db.exec('ALTER TABLE feed_items ADD COLUMN outcome TEXT');
+      if (!hasColumn.get('win_checks', 'method')) this.db.exec("ALTER TABLE win_checks ADD COLUMN method TEXT NOT NULL DEFAULT 'unknown'");
+      if (!hasColumn.get('win_checks', 'reply_checked_at')) this.db.exec('ALTER TABLE win_checks ADD COLUMN reply_checked_at TEXT');
+    });
     if (!this.getMeta('links_indexed')) this.atomic(() => {
       const rows = this.db.prepare('SELECT id, canonical_url, entry_url FROM events').iterate();
       const insert = this.db.prepare('INSERT OR REPLACE INTO event_links (event_id, role, link_key) VALUES (?, ?, ?)');
@@ -275,11 +282,11 @@ export class Store {
 
   transition(id: string, to: Status, reason: string | null, patch: Patch = {}): void {
     this.atomic(() => {
-      const from = this.get(id).status;
+      const { status: from, express } = this.get(id);
       if (!canTransition(from, to)) throw new InvalidTransitionError(`${id}: ${from} -> ${to}`);
       this.update(id, { ...patch, ...(reason === null ? {} : { decision_reason: reason }) });
       this.db.prepare('UPDATE events SET status = ? WHERE id = ?').run(to, id);
-      this.addHistory(id, from, to, reason);
+      this.addHistory(id, from, to, to === 'queued' && express ? EXPRESS : reason);
     });
   }
 
@@ -327,7 +334,6 @@ export class Store {
     )[0]!.at;
   }
 
-  // 최근 사흘 동안 워커가 하루에 몇 건을 끝냈는지. 넘긴 지 하루가 안 됐으면 하루로 본다.
   answeredPerDay(): number {
     const now = this.now().getTime();
     const since = new Date(now - 3 * 86_400_000).toISOString();
@@ -338,8 +344,11 @@ export class Store {
     return row.n / span;
   }
 
-  expressToday(minScore: number): number {
-    return this.all<{ n: number }>('SELECT COUNT(*) AS n FROM events WHERE queued_at >= ? AND score >= ?', kstDayStart(this.now()).toISOString(), minScore)[0]!.n;
+  expressToday(): number {
+    return this.all<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM event_history WHERE to_status = 'queued' AND created_at >= ? AND reason = ?",
+      kstDayStart(this.now()).toISOString(), EXPRESS,
+    )[0]!.n;
   }
 
   queuedBefore(at: Date): number {
