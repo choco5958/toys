@@ -125,6 +125,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | 게시 재개 | `./deploy/start.sh resume` | 다음 게시 단계에서 남은 한도만큼 배정 |
 | 보고서 미리 보기 | `./deploy/start.sh report --dry-run` | Slack 전송 대신 터미널 출력 |
 | 결과만 동기화 | `./deploy/start.sh sync` | 실제 상태가 바뀔 수 있음 |
+| 당첨 확인 미리 보기 | `./deploy/start.sh wins --dry-run` | 웹 조회와 AI 호출은 실행하고 알림은 터미널에 출력 |
 | 수집 실행 | `./deploy/start.sh run gather` | 외부 웹과 AI 사용량 발생 |
 | 검수만 실행 | `./deploy/start.sh verify` | 판정 결과를 DB에 기록 |
 | 처리 전체 실행 | `./deploy/start.sh run process` | 새 응모/설문 요청이 실제로 게시될 수 있음 |
@@ -176,10 +177,12 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | [process](deploy/auto-ssalmuck-process.timer) | 10분마다 | `sync`, `surveys`, `drain`, `health` 순으로 결과 동기화, 패널 요청, 검수/게시, 상태 점검 |
 | [learn](deploy/auto-ssalmuck-learn.timer) | 02/06/10/14/18/22시 15분 | `learn`, `radar`, `share` 순으로 전략 개선과 변경 공유 |
 | [night](deploy/auto-ssalmuck-night.timer) | 매일 22:30 | `report`, `inventory`, `meet` 순으로 일일 보고, 목록 공유, 회의 |
-| [wins](deploy/auto-ssalmuck-wins.timer) | 매일 09:20 | `wins`로 응모를 마친 이벤트의 당첨 발표 확인 |
+| [wins](deploy/auto-ssalmuck-wins.timer) | 매일 09:20 | `wins`로 발표일과 방법을 확인하고, 발표 다음 날부터 확인할 내용을 최대 10건씩 묶어 보고 |
 | [talk](deploy/auto-ssalmuck-talk.timer) | 5분마다 | 워커 글 전달 후 새 대화가 있을 때 응답 |
 
 워커의 앱 예약은 별도입니다. 지침상 3시간마다 각자 배정된 요청을 처리하고 오후 9시에 채널별 실적을 보고합니다. 워커 앱에서 이벤트를 수집하는 예약은 일시정지합니다.
+
+당첨 발표 확인은 `verify` 모델을 사용합니다. 발표일과 개별 연락 방식이 확인된 건은 추가 AI 호출 없이 알립니다. 원래 요청이 Slack 조회 기간 밖에 있어도 알림 이후 `replyLookbackDays` 동안 해당 스레드를 별도로 확인합니다. 동기화 한 번에 오래된 스레드를 최대 10개씩 확인하며 같은 스레드는 한 시간 이내에 다시 조회하지 않습니다.
 
 ### 장애 알림
 
@@ -209,6 +212,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | `dailyLimit` / `queuePerRun` | 10,000 / 500 | 하루 전달 상한과 게시 함수 한 번의 상한 |
 | `minOutstanding` / `maxOutstanding` | 30 / 5,000 | 결과가 오지 않은 `queued` 건을 쌓는 수의 하한과 상한. 그 사이에서 워커의 처리 속도에 맞춰 정함 |
 | `expressScore` / `expressPerDay` | 60 / 10 | 요청이 밀렸을 때도 보낼 점수와 하루 건수 |
+| `winChecksPerRun` | 60 | 한 번에 당첨 발표를 확인할 최대 행사 수. 첫 확인과 재확인을 번갈아 처리 |
 | `rampUpDays` / `rampUpLimit` | 0 / 10,000 | 초기 게시량 제한 기간과 상한. 현재 초기 기간 없음 |
 | `workerShares` | 1 / 0 / 0 | 피클/뮤즈/버드의 배정 비율. 0이면 재시도와 설문을 포함해 새 요청을 보내지 않음 |
 | `surveySitesPerDay` / `naverPerDay` | 40 / 20 | 하루 설문 사이트 요청 수와 네이버 제출 진입 수 |

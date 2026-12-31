@@ -53,6 +53,7 @@ const settingsSchema = z.object({
   minOutstanding: z.number().int().min(1),
   expressScore: z.number().int().min(0),
   expressPerDay: z.number().int().min(0),
+  winChecksPerRun: z.number().int().min(1),
   scoutsPerRun: z.number().int().min(1),
   scoutConcurrency: z.number().int().min(1),
   eventsPerScout: z.number().int().min(1),

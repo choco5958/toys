@@ -27,6 +27,7 @@
   "minOutstanding": 30,
   "expressScore": 60,
   "expressPerDay": 10,
+  "winChecksPerRun": 60,
   "scoutsPerRun": 40,
   "scoutConcurrency": 10,
   "eventsPerScout": 30,
