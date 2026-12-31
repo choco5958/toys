@@ -89,7 +89,7 @@ export function harness(ask: Ask = async () => { throw new Error('AI 호출 안 
     readPage: async (url) => ({ kind: 'open', finalUrl: url }),
     settings: {
       ...loadSettings(),
-      dailyLimit: 5, rampUpDays: 3, rampUpLimit: 2, queuePerRun: 3, maxOutstanding: 20, verifyConcurrency: 3, unknownAfterHours: 24,
+      dailyLimit: 5, rampUpDays: 3, rampUpLimit: 2, queuePerRun: 3, maxOutstanding: 20, minOutstanding: 1_000, verifyConcurrency: 3, unknownAfterHours: 24,
     },
     ids: IDS,
     pickleEnabled: true,

@@ -309,6 +309,21 @@ export class Store {
     )[0]!.at;
   }
 
+  // 최근 사흘 동안 워커가 하루에 몇 건을 끝냈는지. 넘긴 지 하루가 안 됐으면 하루로 본다.
+  answeredPerDay(): number {
+    const now = this.now().getTime();
+    const since = new Date(now - 3 * 86_400_000).toISOString();
+    const row = this.all<{ n: number; first: string | null }>(
+      "SELECT (SELECT COUNT(*) FROM event_history WHERE from_status = 'queued' AND to_status IN ('applied', 'failed', 'needs_human') AND created_at >= ?) AS n, (SELECT MIN(created_at) FROM event_history WHERE to_status = 'queued') AS first", since,
+    )[0]!;
+    const span = row.first ? Math.min(3, Math.max(1, (now - Date.parse(row.first)) / 86_400_000)) : 1;
+    return row.n / span;
+  }
+
+  expressToday(minScore: number): number {
+    return this.all<{ n: number }>('SELECT COUNT(*) AS n FROM events WHERE queued_at >= ? AND score >= ?', kstDayStart(this.now()).toISOString(), minScore)[0]!.n;
+  }
+
   queuedBefore(at: Date): number {
     return this.all<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE status = 'queued' AND queued_at < ?", at.toISOString())[0]!.n;
   }

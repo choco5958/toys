@@ -120,6 +120,7 @@ test('실제 게시 직전 잔여 시간이 처리 주기 이하로 줄면 다�
   const h = harness();
   h.ctx.settings.minHoursLeft = 3;
   const [first, late, next] = [1, 2, 3].map((n) => seed(h, n));
+  for (const id of [first, late, next]) h.store.update(id!, { score: 1 });
   h.store.update(first!, { deadline_at: new Date(+h.ctx.now() + hours(3.25)).toISOString() });
   h.store.update(late!, { deadline_at: new Date(+h.ctx.now() + hours(3.5)).toISOString() });
   const post = h.slack.post.bind(h.slack);

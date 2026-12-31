@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InvalidTransitionError } from '../src/db/repository.ts';
 import { parseCommand, parseResult, queueMessage } from '../src/dispatch/messages.ts';
+import { worthOf } from '../src/verify/rules.ts';
 import { publish, setPaused } from '../src/dispatch/publisher.ts';
 import { sync } from '../src/dispatch/result-sync.ts';
 import { requestSurveys } from '../src/dispatch/surveys.ts';
@@ -536,17 +537,49 @@ test('이전 영상 필수 요청은 다시 명령을 받아도 회차를 올리
   assert.deepEqual(Object.values(SPLIT).map((channel) => h.slack.messages(channel).length), [1, 0, 0]);
 });
 
-test('게시 한도가 좁아도 마감 시각이 재시도와 점수보다 우선하고 미정은 마지막이다', async () => {
+test('게시 한도가 좁으면 점수가 높은 것부터, 점수가 같으면 마감이 빠른 것부터 보내고 미정은 마지막이다', async () => {
   const h = splitHarness();
   h.ctx.settings.queuePerRun = 1;
-  const ids = [1, 2, 3].map((n) => seed(h, n));
-  h.store.update(ids[0]!, { deadline_at: '2026-12-23T12:00:00+09:00' });
-  h.store.update(ids[1]!, { deadline_at: '2026-12-23T06:00:00Z', attempt: 2 });
-  h.store.update(ids[2]!, { deadline_at: null, attempt: 3 });
+  const ids = [1, 2, 3, 4].map((n) => seed(h, n));
+  h.store.update(ids[0]!, { score: 90, deadline_at: null });
+  h.store.update(ids[1]!, { score: 50, deadline_at: '2026-12-23T12:00:00+09:00' });
+  h.store.update(ids[2]!, { score: 50, deadline_at: '2026-12-23T06:00:00Z', attempt: 2 });
+  h.store.update(ids[3]!, { score: 50, deadline_at: null, attempt: 3 });
   for (const id of ids) {
     await publish(h.ctx);
     assert.equal(h.store.get(id).status, 'queued');
   }
+});
+
+test('손이 많이 가는 응모는 점수를 깎고 설문 패널은 고정 점수를 준다', () => {
+  assert.equal(worthOf(60, verdict(), true), 60);
+  assert.equal(worthOf(60, verdict({ humanSteps: ['identity_verification', 'signup'] }), true), 32);
+  assert.equal(worthOf(60, verdict(), false), 55);
+  assert.equal(worthOf(5, verdict({ humanSteps: ['captcha'] }), true), 0);
+  assert.equal(worthOf(3, verdict({ eventKind: 'survey_panel', humanSteps: ['signup'] }), true), 45);
+});
+
+test('밀린 요청이 많으면 점수가 높은 것만 정한 수까지 더 보낸다', async () => {
+  const h = harness();
+  Object.assign(h.ctx.settings, { rampUpDays: 0, dailyLimit: 100, queuePerRun: 100, maxOutstanding: 100, minOutstanding: 2, expressScore: 60, expressPerDay: 3 });
+  const ids = [10, 20, 30, 40].map((n) => seed(h, n));
+  await publish(h.ctx);
+  assert.deepEqual(ids.map((id) => h.store.get(id).status), ['approved', 'approved', 'queued', 'queued']);
+  const good = [90, 80, 70, 65].map((n) => seed(h, n));
+  await publish(h.ctx);
+  assert.deepEqual(good.map((id) => h.store.get(id).status), ['queued', 'queued', 'queued', 'approved']);
+  await publish(h.ctx);
+  assert.equal(h.store.get(good[3]!).status, 'approved');
+});
+
+test('자리가 없어도 마감이 임박한 건은 건너뛴 것으로 정리한다', async () => {
+  const h = harness();
+  Object.assign(h.ctx.settings, { rampUpDays: 0, minOutstanding: 1, expressPerDay: 0 });
+  const [good, late] = [seed(h, 90), seed(h, 10)] as [string, string];
+  h.store.update(late, { deadline_at: new Date(h.ctx.now().getTime() + 60 * 60_000).toISOString() });
+  await publish(h.ctx);
+  assert.equal(h.store.get(good).status, 'queued');
+  assert.equal(h.store.get(late).status, 'skipped');
 });
 
 test('없앤 채널은 읽지 않고 피클 채널만으로 동기화하고 게시한다', async () => {

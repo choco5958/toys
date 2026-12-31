@@ -58,6 +58,12 @@ export function remainingToday(ctx: Context): number {
   return Math.max(0, limit - ctx.store.queuedToday());
 }
 
+// 워커가 하루 반 동안 끝낼 만큼만 쌓아 두어, 좋은 이벤트가 밀린 요청 뒤에서 마감되지 않게 한다.
+export function capacity(ctx: Context): number {
+  const { minOutstanding, maxOutstanding } = ctx.settings;
+  return Math.min(maxOutstanding, Math.max(minOutstanding, Math.round(ctx.store.answeredPerDay() * 1.5)));
+}
+
 async function publishQueue(ctx: Context): Promise<void> {
   const interrupted = ctx.store.byStatus('publishing');
   if (interrupted.length > 0) {
@@ -71,8 +77,11 @@ async function publishQueue(ctx: Context): Promise<void> {
   }
   if (!ctx.pickleEnabled) return;
   await redistribute(ctx);
-  const free = Math.max(0, ctx.settings.maxOutstanding - ctx.store.byStatus('queued').length);
-  const room = Math.min(ctx.settings.queuePerRun, remainingToday(ctx), free);
+  const now = ctx.now().toISOString();
+  const outstanding = ctx.store.byStatus('queued');
+  let free = Math.max(0, capacity(ctx) - outstanding.filter((e) => !e.deadline_at || e.deadline_at > now).length);
+  let express = Math.min(Math.max(0, ctx.settings.expressPerDay - ctx.store.expressToday(ctx.settings.expressScore)), Math.max(0, ctx.settings.maxOutstanding - outstanding.length));
+  const room = Math.min(ctx.settings.queuePerRun, remainingToday(ctx));
   const ready = ctx.store
     .byStatus('approved')
     .filter((event) => {
@@ -86,20 +95,22 @@ async function publishQueue(ctx: Context): Promise<void> {
       }
       return true;
     })
-    .sort((a, b) => byDeadline(a, b) || Number(b.attempt > 1) - Number(a.attempt > 1) || (b.score ?? 0) - (a.score ?? 0));
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || byDeadline(a, b) || Number(b.attempt > 1) - Number(a.attempt > 1));
   let sent = 0;
   for (const event of ready) {
     if (expiresTooSoon(event.deadline_at ? new Date(event.deadline_at) : null, ctx.now(), ctx.settings.minHoursLeft)) {
       ctx.store.transition(event.id, 'skipped', '마감이 지났거나 임박함');
       continue;
     }
-    if (sent >= room) break;
+    if (sent >= room || (free === 0 && (express === 0 || (event.score ?? 0) < ctx.settings.expressScore))) continue;
     const twin = findTwin(ctx.store, event, false);
     if (twin) {
       ctx.store.transition(event.id, 'skipped', `${twin.id} 와 같은 행사`);
       ctx.log(`${event.id} 건너뜀: ${twin.id} 와 같은 행사`);
       continue;
     }
+    if (free > 0) free--;
+    else express--;
     ctx.store.transition(event.id, 'publishing', null, { worker: activeWorker(ctx, event.worker) });
     await deliver(ctx, ctx.store.get(event.id));
     sent++;
