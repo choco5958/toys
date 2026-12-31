@@ -66,6 +66,10 @@ export class FakeSlack implements Slack {
     return this.messages(channel).filter((m) => m.ts > oldest);
   }
 
+  async permalink(channel: string, ts: string): Promise<string | null> {
+    return `https://slack.test/${channel}/${ts}`;
+  }
+
   async replies(channel: string, ts: string): Promise<SlackMessage[]> {
     return [...this.messages(channel).filter((m) => m.ts === ts), ...(this.threads.get(ts) ?? [])];
   }

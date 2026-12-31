@@ -30,7 +30,7 @@ N100 서버가 후보를 찾고 공식 공지, 응모 조건, 경품을 검토�
 5. **응모**: 워커가 실제 입력 화면에서 행사와 수신처를 재확인합니다. 제출 결과가 불명확할 때는 중복 제출을 피합니다.
 6. **결과 반영**: [동기화 작업](src/dispatch/result-sync.ts)이 요청 글의 리액션과 답글을 읽습니다. [일일 보고](src/report/daily.ts)는 발견/통과/전달/응모 완료/실패/확인 필요를 구분합니다.
 
-> **응모 완료와 당첨은 별도 상태입니다.** 제출을 끝내면 `applied`이고, 추첨 결과를 확인한 뒤 `won` 또는 `lost`로 기록합니다.
+> **응모 완료와 당첨은 별도 상태입니다.** 제출을 끝내면 `applied`이고, 추첨 결과를 확인한 뒤 `won` 또는 `lost`로 기록합니다. [당첨 확인](src/wins/index.ts)은 발표일이 지난 이벤트의 발표 글이나 연락 확인이 필요한 건을 `#응모-보고`에 알리고, 당첨 여부는 사용자가 스레드에 남긴 답으로만 기록합니다.
 
 ### 누가 무엇을 결정하나
 
@@ -176,6 +176,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | [process](deploy/auto-ssalmuck-process.timer) | 10분마다 | `sync`, `surveys`, `drain`, `health` 순으로 결과 동기화, 패널 요청, 검수/게시, 상태 점검 |
 | [learn](deploy/auto-ssalmuck-learn.timer) | 02/06/10/14/18/22시 15분 | `learn`, `radar`, `share` 순으로 전략 개선과 변경 공유 |
 | [night](deploy/auto-ssalmuck-night.timer) | 매일 22:30 | `report`, `inventory`, `meet` 순으로 일일 보고, 목록 공유, 회의 |
+| [wins](deploy/auto-ssalmuck-wins.timer) | 매일 09:20 | `wins`로 응모를 마친 이벤트의 당첨 발표 확인 |
 | [talk](deploy/auto-ssalmuck-talk.timer) | 5분마다 | 워커 글 전달 후 새 대화가 있을 때 응답 |
 
 워커의 앱 예약은 별도입니다. 지침상 3시간마다 각자 배정된 요청을 처리하고 오후 9시에 채널별 실적을 보고합니다. 워커 앱에서 이벤트를 수집하는 예약은 일시정지합니다.
@@ -187,7 +188,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | 종류 | 알리는 조건 | 반복 |
 |---|---|---|
 | [실행 중 오류](src/report/daily.ts) | 단계 실패, 이전 실행 중단, 같은 사이트의 목록을 3회 연속 하나도 읽지 못함 | 같은 오류는 6시간에 한 번 |
-| [지속되는 문제](src/report/health.ts) | 새 이벤트 4시간 없음, 피클 결과 8시간 없음, 서버 AI 중단, 수집 3시간/자기개선 9시간/일일 보고 27시간 미완료 | 해결될 때까지 24시간마다. 해결되면 멘션 없이 한 번 |
+| [지속되는 문제](src/report/health.ts) | 새 이벤트 4시간 없음, 피클 결과 8시간 없음, 서버 AI 중단, 수집 3시간/자기개선 9시간/일일 보고 27시간/당첨 확인 27시간 미완료 | 해결될 때까지 24시간마다. 해결되면 멘션 없이 한 번 |
 | [비정상 종료](deploy/crash-alert.sh) | 프로그램이 스스로 알리지 못하고 종료 | 실행 종류마다 6시간에 한 번 |
 
 종료 코드 3은 오류를 이미 Slack에 알렸다는 뜻입니다. N100의 전원이나 인터넷이 끊기면 서버가 알림을 보낼 수 없습니다.
@@ -211,7 +212,7 @@ journalctl --user -u 'auto-ssalmuck@process.service' --since '2 hours ago' --no-
 | `rampUpDays` / `rampUpLimit` | 0 / 10,000 | 초기 게시량 제한 기간과 상한. 현재 초기 기간 없음 |
 | `workerShares` | 1 / 0 / 0 | 피클/뮤즈/버드의 배정 비율. 0이면 재시도와 설문을 포함해 새 요청을 보내지 않음 |
 | `surveySitesPerDay` / `naverPerDay` | 40 / 20 | 하루 설문 사이트 요청 수와 네이버 제출 진입 수 |
-| `unknownAfterHours` / `replyLookbackDays` | 168 / 45 | 결과 미수신 확인 전환 시간과 Slack 조회 일수 |
+| `unknownAfterHours` / `replyLookbackDays` | 168 / 90 | 결과 미수신 확인 전환 시간과 Slack 조회 일수 |
 | `relayHosts` | 소개 사이트 5곳 | 주최사 원문 링크로 바꿔 저장할 중간 소개 사이트와 현재 주소 |
 | `maxFeeds` / `maxStrategies` / `maxSearches` | 1,000 / 1,000 / 1,000 | 소스, 탐색 전략, 검색어 확장 상한 |
 | `lensesPerRun` / `talkCallsPerDay` | 5 / 40 | 개선 관점 수와 하루 대화 호출 상한 |
@@ -459,6 +460,7 @@ git diff -- config/settings.json
 | [src/collect](src/collect/) | 소스 등록, 목록 추출, 후보 정규화와 중복 처리 |
 | [src/verify](src/verify/) | 공식 링크 대조, 보상/비용/마감 검수, 점수 |
 | [src/dispatch](src/dispatch/) | Slack 요청 형식, 워커 배정, 결과 반영, 패널 재방문 |
+| [src/wins](src/wins/) | 발표일 추적, 발표 글 확인, 당첨 확인 알림 |
 | [src/naver](src/naver/) | 로그인, 화면 조작, 입력 허용 항목, 제출 복구 |
 | [src/db](src/db/) | 테이블, 상태 전이, 전략과 설문 기록 |
 | [src/learn](src/learn/) / [src/radar](src/radar/) / [src/talk](src/talk/) | 소스 개선, 수익화 탐색, 회의와 대화 |

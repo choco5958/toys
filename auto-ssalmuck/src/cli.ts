@@ -26,8 +26,8 @@ const ALERTED_EXIT = 3;
 
 const HOST_GAP_MS = 700;
 const USAGE = `사용법: node src/cli.ts <명령> [--dry-run]
-  run gather|process|naver|learn|night|talk
-  muse | scan | search | collect | learn | radar | share | verify | publish | surveys | drain | sync | health | report | inventory | talk | meet
+  run gather|process|naver|learn|night|talk|wins
+  muse | scan | search | collect | learn | radar | share | verify | publish | surveys | drain | sync | health | report | inventory | talk | meet | wins
   pause | resume
   naver | naver-login | profile
   status | export

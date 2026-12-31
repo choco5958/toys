@@ -155,3 +155,12 @@ CREATE TABLE IF NOT EXISTS survey_answers (
   note TEXT,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS win_checks (
+  event_id TEXT PRIMARY KEY REFERENCES events(id),
+  state TEXT NOT NULL,
+  announce_at TEXT,
+  tries INTEGER NOT NULL DEFAULT 0,
+  next_at TEXT,
+  updated_at TEXT NOT NULL
+);

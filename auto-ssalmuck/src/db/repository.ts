@@ -7,6 +7,7 @@ import { watchUrl } from '../shared/youtube.ts';
 import type { EventRow, InfoField, Status, Worker } from '../types.ts';
 import { Learning } from './learning.ts';
 import { Surveys } from './surveys.ts';
+import { Wins } from './wins.ts';
 
 const ALLOWED: Record<Status, readonly Status[]> = {
   found: ['rejected', 'approved', 'needs_human', 'naver_wait'],
@@ -79,6 +80,7 @@ export class Store {
   readonly db: DatabaseSync;
   readonly learning: Learning;
   readonly surveys: Surveys;
+  readonly wins: Wins;
   private readonly now: () => Date;
 
   constructor(path: string, now: () => Date = () => new Date()) {
@@ -87,6 +89,7 @@ export class Store {
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.learning = new Learning(this.db, now);
     this.surveys = new Surveys(this.db, now);
+    this.wins = new Wins(this.db, now);
     this.db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
     const columns = this.all<{ name: string }>('PRAGMA table_info(events)');
     if (!columns.some((c) => c.name === 'video_required')) this.db.exec('ALTER TABLE events ADD COLUMN video_required INTEGER NOT NULL DEFAULT 0');

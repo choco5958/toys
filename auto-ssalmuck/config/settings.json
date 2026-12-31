@@ -11,7 +11,7 @@
   "verifyConcurrency": 8,
   "maxVerifyAttempts": 3,
   "unknownAfterHours": 168,
-  "replyLookbackDays": 45,
+  "replyLookbackDays": 90,
   "talkCallsPerDay": 40,
   "claudeModel": "sonnet",
   "codexModels": {
