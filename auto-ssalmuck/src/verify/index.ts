@@ -9,6 +9,7 @@ import { UNKNOWN, verdictSchema, type EventRow } from '../types.ts';
 import { isEventhouse, safeDestination, sameDestination } from './destination.ts';
 import { inspectPages, isFormUrl, isReadable, readableUrl, type PageFacts } from './page.ts';
 import { decide, expiresTooSoon } from './rules.ts';
+import { findTwin } from './twin.ts';
 
 function describe(event: EventRow, introducedAt: string[]): string {
   return JSON.stringify({
@@ -85,8 +86,17 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
   const decision = decide(event, verdict, ctx.now(), ctx.settings.minHoursLeft, isReadable(pages));
   const twin = decision.status === 'rejected' ? undefined : ctx.store.matchLink(entry, event.id)
     ?? (catalog && verdict.officialSource ? ctx.store.matchLink(verdict.officialSource, event.id) : undefined);
-  const status = twin ? 'rejected' : decision.status;
-  ctx.store.transition(event.id, status, twin ? `${twin.id} 와 같은 신청서` : decision.reason, {
+  const found = {
+    title: verdict.title?.trim() ? verdict.title.trim().slice(0, 150) : event.title,
+    organizer: event.organizer === UNKNOWN && verdict.organizer ? verdict.organizer.slice(0, 80) : event.organizer,
+    prize: verdict.prize?.trim() && verdict.prize !== UNKNOWN ? verdict.prize.slice(0, 150) : event.prize,
+  };
+  const sameEvent = decision.status === 'rejected' || twin ? undefined : findTwin(ctx.store, {
+    ...found, id: event.id, deadline_at: decision.deadline?.toISOString() ?? null, canonical_url: event.canonical_url, entry_url: entry,
+  }, true);
+  const status = twin || sameEvent ? 'rejected' : decision.status;
+  const reason = twin ? `${twin.id} 와 같은 신청서` : sameEvent ? `${sameEvent.id} 와 같은 행사` : decision.reason;
+  ctx.store.transition(event.id, status, reason, {
     official_source: verdict.officialConfirmed ? verdict.officialSource : null,
     video_required: Number(decision.videoRequired),
     entry_url: entry,
@@ -94,9 +104,7 @@ async function verifyOne(ctx: Context, event: EventRow, engine: Engine): Promise
     deadline_at: decision.deadline?.toISOString() ?? null,
     winner_count: decision.winnerCount,
     required_info: decision.requiredInfo,
-    ...(verdict.title?.trim() ? { title: verdict.title.trim().slice(0, 150) } : {}),
-    ...(event.organizer === UNKNOWN && verdict.organizer ? { organizer: verdict.organizer.slice(0, 80) } : {}),
-    ...(verdict.prize?.trim() && verdict.prize !== UNKNOWN ? { prize: verdict.prize.slice(0, 150) } : {}),
+    ...found,
   });
   const channel = pages[0]?.channel;
   if (channel && status === 'approved') rememberYoutubeChannel(ctx, pages[0]!.url, channel.id, channel.name);

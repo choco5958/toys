@@ -4,6 +4,7 @@ import { byDeadline, days, slackTs } from '../shared/time.ts';
 import { WORKERS, type EventRow, type Worker } from '../types.ts';
 import { isEventhouse, safeDestination } from '../verify/destination.ts';
 import { expiresTooSoon } from '../verify/rules.ts';
+import { findTwin } from '../verify/twin.ts';
 import { findPosted, parseStart, queueMessage } from './messages.ts';
 
 const PAUSED = 'paused';
@@ -93,6 +94,12 @@ async function publishQueue(ctx: Context): Promise<void> {
       continue;
     }
     if (sent >= room) break;
+    const twin = findTwin(ctx.store, event, false);
+    if (twin) {
+      ctx.store.transition(event.id, 'skipped', `${twin.id} 와 같은 행사`);
+      ctx.log(`${event.id} 건너뜀: ${twin.id} 와 같은 행사`);
+      continue;
+    }
     ctx.store.transition(event.id, 'publishing', null, { worker: activeWorker(ctx, event.worker) });
     await deliver(ctx, ctx.store.get(event.id));
     sent++;
