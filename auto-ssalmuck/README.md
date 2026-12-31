@@ -77,6 +77,7 @@ pnpm test
 | `PICKLE_ENABLED` | `true`이면 워커 요청 게시 활성화. 기본값 `false`는 모든 워커의 신규 게시를 막음 |
 | `CHANNEL_BIRD` | 버드 채널. 비워 두면 버드에게 배정하지 않음 |
 | `CLAUDE_TOKEN_FILE` | 필요할 때 Claude 인증 정보를 읽는 별도 파일 경로 |
+| `AI_ENGINES` | 서버가 쓸 AI. 기본값 `both`는 둘 다, `codex`나 `claude`는 하나만 호출. 로그인하지 않은 CLI를 뺄 때 사용 |
 | `CHROMIUM_BIN` / `NODE_BIN` | Chromium 실행 파일과 시작 스크립트의 Node 경로 지정 |
 | `DATA_DIR` | 선택 설정. 기본 위치는 프로젝트의 `data/` |
 

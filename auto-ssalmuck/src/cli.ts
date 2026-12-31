@@ -110,7 +110,7 @@ async function main(): Promise<number> {
     const ctx: Context = {
       store,
       slack: dryRun ? previewSlack(slack) : slack,
-      ask: withFallback(createAsk({ ...config.settings, env: process.env }), store, () => new Date(), log),
+      ask: withFallback(createAsk({ ...config.settings, env: process.env }), store, () => new Date(), log, config.engines),
       probe: careful(paced(createProbe())),
       readPage: careful(paced(withRender(createProbe(visitAndRead), config.chromium ? createRender(config.chromium) : null))),
       settings: config.settings,
